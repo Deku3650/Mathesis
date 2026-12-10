@@ -1,0 +1,28 @@
+# Bytecode y cachés de Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+ENV/
+
+# Secretos y variables locales de Streamlit
+.env
+.streamlit/secrets.toml
+
+# Herramientas de pruebas y linters
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Archivos del sistema operativo e IDEs
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

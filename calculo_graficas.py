@@ -150,10 +150,34 @@ def _fig(w=7.4, h=4.6):
     return f
 
 
+def _reescribir_raices_impares(expr, vars_):
+    """Reescribe b**(p/q) con q impar > 1 como (sign(b)*|b|**(1/q))**p para evaluar raíces reales en negativos."""
+    vset = set(vars_)
+    if not isinstance(expr, sp.Basic):
+        return expr
+
+    def es_pot_impar(e):
+        return (
+            isinstance(e, sp.Pow)
+            and isinstance(e.exp, sp.Rational)
+            and not e.exp.is_Integer
+            and e.exp.q % 2 == 1
+            and bool(e.base.free_symbols & vset)
+        )
+
+    def reemplazo(e):
+        p, q = int(e.exp.p), int(e.exp.q)
+        raiz_impar = sp.sign(e.base) * (sp.Abs(e.base) ** sp.Rational(1, q))
+        return raiz_impar ** p
+
+    return expr.replace(es_pot_impar, reemplazo)
+
+
 def _evaluar(expr, vars_, *arrays):
     """expr evaluada con NumPy sobre arreglos; complejos y valores inválidos -> nan."""
     if expr.has(sp.factorial):               # SciPy da 0 para x! con x real negativo; con gamma sí sale bien
         expr = expr.rewrite(sp.gamma)
+    expr = _reescribir_raices_impares(expr, vars_)
     try:
         f = sp.lambdify(vars_, expr, modules=["scipy", "numpy"])
     except Exception:  # noqa: BLE001
@@ -1009,7 +1033,7 @@ def fig_curva_3d(comps, t, rango, figura=None, titulo=None):
     if not ok.any():
         ax.text2D(0.5, 0.5, "Sin puntos reales en esa ventana", transform=ax.transAxes, ha="center")
         return fig
-    ax.plot(x[ok], y[ok], z[ok], color=AZUL, lw=2.6, label="la curva", zorder=3)
+    ax.plot(x, y, z, color=AZUL, lw=2.6, label="la curva", zorder=3)
     ext = np.array([[x[ok].min(), x[ok].max()], [y[ok].min(), y[ok].max()], [z[ok].min(), z[ok].max()]])
     cen = ext.mean(axis=1)
     medio = max((ext[:, 1] - ext[:, 0]).max(), 1e-9) / 2 * 1.15
@@ -1133,14 +1157,17 @@ def fig_campo_3d(comps, vs, medio=2.0, n=5, titulo=None):
         U, V, W = [np.broadcast_to(np.asarray(c, dtype=float), X.shape).copy() for c in f(X, Y, Z)]
     mag = np.sqrt(U ** 2 + V ** 2 + W ** 2)
     ok = np.isfinite(mag) & (mag > 1e-12)
-    Un, Vn, Wn = U[ok] / mag[ok], V[ok] / mag[ok], W[ok] / mag[ok]
-    from matplotlib import colormaps as _cm
-    from matplotlib.colors import Normalize as _Norm
-    cmap = _cm["viridis"]
-    norma = _Norm(vmin=float(mag[ok].min()), vmax=float(mag[ok].max()) + 1e-12)
-    cols = [cmap(norma(m_)) for m_ in mag[ok]]
-    paso = 2 * medio / max(n - 1, 1)
-    ax.quiver(X[ok], Y[ok], Z[ok], Un, Vn, Wn, length=0.7 * paso, normalize=True, colors=cols, arrow_length_ratio=0.3, linewidth=1.4)
+    if ok.any():
+        Un, Vn, Wn = U[ok] / mag[ok], V[ok] / mag[ok], W[ok] / mag[ok]
+        from matplotlib import colormaps as _cm
+        from matplotlib.colors import Normalize as _Norm
+        cmap = _cm["viridis"]
+        norma = _Norm(vmin=float(mag[ok].min()), vmax=float(mag[ok].max()) + 1e-12)
+        cols = [cmap(norma(m_)) for m_ in mag[ok]]
+        paso = 2 * medio / max(n - 1, 1)
+        ax.quiver(X[ok], Y[ok], Z[ok], Un, Vn, Wn, length=0.7 * paso, normalize=True, colors=cols, arrow_length_ratio=0.3, linewidth=1.4)
+    else:
+        ax.text2D(0.5, 0.5, "Campo nulo (F = 0) o no definido en esta malla.", transform=ax.transAxes, ha="center", color=GRIS)
     ax.set_xlim(-medio * 1.1, medio * 1.1)
     ax.set_ylim(-medio * 1.1, medio * 1.1)
     ax.set_zlim(-medio * 1.1, medio * 1.1)
@@ -1157,7 +1184,7 @@ def fig_superficie_3d(comps, params, region=None, figura=None, titulo=None, N=70
     _ejes3d(ax)
     caja = _caja_cond(region.cond, [u, v]) if region is not None else None
     if caja is None:
-        caja = [(-3.0, 3.0), (-3.0, 3.0)] if region is None else [(-3.0, 3.0), (-3.0, 3.0)]
+        caja = [(-3.0, 3.0), (-3.0, 3.0)]
     (u0, u1), (v0, v1) = caja
     U, Vv = np.meshgrid(np.linspace(u0, u1, N), np.linspace(v0, v1, N))
     f = sp.lambdify((u, v), list(comps), "numpy")

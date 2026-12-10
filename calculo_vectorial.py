@@ -152,29 +152,47 @@ def potencial(comps, vs):
     return None, pasos + ["La verificación $\\nabla\\varphi=\\mathbf{F}$ falló."]
 
 
-def _hueco_2d(comps, vs):
-    """Punto singular aislado (a, b) de un campo plano con denominadores tipo (x−a)²+(y−b)² (el «hueco» del dominio)."""
-    if len(vs) != 2:
+def _hueco_cuadratico(comps, vs):
+    """
+    Detecta un punto o eje singular aislado tipo forma cuadrática definida positiva en dos variables
+    (por ejemplo (x-a)² + (y-b)² o 4x² + y², en ℝ² o embebido en ℝ³).
+    Devuelve (par_vars, centro_2d) o None.
+    """
+    if len(vs) not in (2, 3):
         return None
-    x, y = vs
     for c in comps:
         den = sp.denom(sp.together(c))
-        if not den.has(x) and not den.has(y):
-            continue
-        try:
-            P = sp.Poly(sp.expand(den), x, y)
-        except sp.PolynomialError:
-            continue
-        if P.total_degree() != 2:
-            continue
-        kx, ky = P.coeff_monomial(x ** 2), P.coeff_monomial(y ** 2)
-        if kx == 0 or sp.simplify(kx - ky) != 0 or P.coeff_monomial(x * y) != 0:
-            continue
-        a, b = -P.coeff_monomial(x) / (2 * kx), -P.coeff_monomial(y) / (2 * ky)
-        c0 = P.coeff_monomial(1)
-        if sp.simplify(c0 - kx * (a ** 2 + b ** 2)) == 0:             # den = k[(x−a)² + (y−b)²]: se anula SOLO en (a, b)
-            return (sp.simplify(a), sp.simplify(b))
+        for fac, _ in sp.factor_list(den)[1]:
+            vars_fac = [v for v in vs if fac.has(v)]
+            if len(vars_fac) != 2:
+                continue
+            u, w = vars_fac
+            try:
+                P = sp.Poly(sp.expand(fac), u, w)
+            except sp.PolynomialError:
+                continue
+            if P.total_degree() != 2:
+                continue
+            ku, kw = P.coeff_monomial(u ** 2), P.coeff_monomial(w ** 2)
+            kuw = P.coeff_monomial(u * w)
+            disc = sp.simplify(4 * ku * kw - kuw ** 2)
+            if _flt(disc) is None or _flt(disc) <= 0:
+                continue
+            sol = sp.solve([sp.diff(P.as_expr(), u), sp.diff(P.as_expr(), w)], [u, w], dict=True)
+            if not sol:
+                continue
+            a, bb = sp.simplify(sol[0][u]), sp.simplify(sol[0][w])
+            if sp.simplify(P.as_expr().subs({u: a, w: bb})) == 0:
+                return (u, w), (a, bb)
     return None
+
+
+def _hueco_2d(comps, vs):
+    """Compatibilidad para campos planos: devuelve (a, b) si hay singularidad aislada en ℝ²."""
+    if len(vs) != 2:
+        return None
+    h = _hueco_cuadratico(comps, vs)
+    return h[1] if h is not None else None
 
 
 def _singularidad_general(comps, vs):
@@ -225,23 +243,29 @@ def analizar_campo(F):
         datos["conservativo"] = False
         return res(b, **datos)
     b.append(T("El rotacional es **0** (irrotacional). Esto es **necesario**, pero para ser conservativo también hace falta que el **dominio no tenga huecos** (que sea simplemente conexo)."))
-    hueco = _hueco_2d(comps, vs)
+    hueco_info = _hueco_cuadratico(comps, vs)
     sing = _singularidad_general(comps, vs)
-    if hueco is not None:
-        a, bb = hueco
+    if hueco_info is not None:
+        (u_h, w_h), (a, bb) = hueco_info
         t = sp.Symbol("t", real=True)
-        cx, cy = vs
-        circ = _S(sp.integrate(_S(comps[0].subs({cx: a + sp.cos(t), cy: bb + sp.sin(t)}, simultaneous=True) * (-sp.sin(t)) +
-                                  comps[1].subs({cx: a + sp.cos(t), cy: bb + sp.sin(t)}, simultaneous=True) * sp.cos(t)), (t, 0, 2 * sp.pi)))
-        b += [AV(f"⚠️ **El campo no está definido en $({_l(a)}, {_l(bb)})$** y el dominio tiene un **hueco** ahí."),
-              T(f"Se comprueba con la circulación alrededor del hueco (circunferencia de radio 1): $\\oint\\mathbf{{F}}\\cdot d\\mathbf{{r}}={_l(circ)}$.")]
-        if circ != 0:
-            b.append(AV("La circulación **no es 0**, así que el campo **NO es conservativo** en ese dominio (aunque su rotacional sea 0). Es el ejemplo clásico del campo del «remolino»."))
+        sub_c = {u_h: a + sp.cos(t), w_h: bb + sp.sin(t)}
+        for v_extra in vs:
+            if v_extra not in sub_c:
+                sub_c[v_extra] = sp.Integer(0)
+        iu, iw = vs.index(u_h), vs.index(w_h)
+        integrando_c = _S(comps[iu].subs(sub_c, simultaneous=True) * (-sp.sin(t)) + comps[iw].subs(sub_c, simultaneous=True) * sp.cos(t))
+        circ, ex_c = _integrar_1d(integrando_c, t, 0, 2 * sp.pi)
+        lugar_txt = f"$({_l(a)}, {_l(bb)})$" if len(vs) == 2 else f"${_l(u_h)}={_l(a)},\\ {_l(w_h)}={_l(bb)}$"
+        b += [AV(f"⚠️ **El campo no está definido en {lugar_txt}** y el dominio tiene un **hueco** ahí."),
+              T(f"Se comprueba con la circulación alrededor del hueco (circunferencia unitaria): $\\oint\\mathbf{{F}}\\cdot d\\mathbf{{r}}={_exacto(circ)}$.")]
+        fc_val = _flt(circ)
+        if (ex_c and circ != 0) or (fc_val is not None and abs(fc_val) > 1e-7):
+            b.append(AV("La circulación **no es 0**, así que el campo **NO es conservativo** en su dominio completo (aunque su rotacional sea 0)."))
             datos["conservativo"] = False
             return res(b, **datos)
         b.append(IN("La circulación alrededor del hueco es 0."))
     elif sing is not None:
-        b.append(AV(f"⚠️ El campo no está definido donde ${_l(sing)}=0$: **revisa si el dominio tiene huecos**; si los tiene, rotacional cero no basta."))
+        b.append(AV(f"⚠️ El campo no está definido donde ${_l(sing)}=0$: **revisa si el dominio tiene huecos o ramas desconectadas**; rotacional cero solo garantiza potencial global en dominios simplemente conexos."))
     phi, pasos = potencial(comps, vs)
     if phi is None:
         b += [T("No se encontró función potencial:")] + [T("- " + p) for p in pasos]
@@ -362,14 +386,18 @@ def integral_linea(C, campo, modo="trabajo"):
             P_, Q_ = Fc
             x, y = X
             g = _S(sp.diff(Q_, x) - sp.diff(P_, y))
+            sing_2d = _singularidad_general(tuple(Fc), X)
             b.append(H("Teorema de Green"))
-            area_signo = _S(sum(sp.integrate(_S(comps[0] * rp[1] - comps[1] * rp[0]), (t, iv.start, iv.end)) for iv in ints) / 2)
-            if not g.free_symbols:
-                esperado = _S(g * area_signo)
-                b.append(T(f"La curva es cerrada y plana: $\\oint P\\,dx+Q\\,dy=\\iint_D\\left(\\dfrac{{\\partial Q}}{{\\partial x}}-\\dfrac{{\\partial P}}{{\\partial y}}\\right)dA$. Aquí el integrando de Green es la constante ${_l(g)}$ y el área (con signo, positiva si es antihoraria) es ${_l(area_signo)}$, "
-                           f"así que la integral vale ${_l(g)}\\cdot{_l(area_signo)}={_l(esperado)}$" + (" ✅ **coincide**." if exacto and _S(esperado - total) == 0 else ".")))
+            if sing_2d is not None:
+                b.append(AV(f"⚠️ **Cuidado al aplicar Green:** el campo no está definido donde ${_l(sing_2d)}=0$. Si esa singularidad cae **dentro** de la curva cerrada, las hipótesis del Teorema de Green **no se cumplen** y $\\oint_C\\mathbf{{F}}\\cdot d\\mathbf{{r}}$ puede diferir de $\\iint_D (Q_x-P_y)\\,dA$ (donde $Q_x-P_y={_l(g)}$)."))
             else:
-                b.append(T(f"El integrando de Green es $\\dfrac{{\\partial Q}}{{\\partial x}}-\\dfrac{{\\partial P}}{{\\partial y}}={_l(g)}$: la integral de línea es igual a la integral **doble** de eso sobre la región encerrada (usa ∬ para comprobarlo)."))
+                area_signo = _S(sum(sp.integrate(_S(comps[0] * rp[1] - comps[1] * rp[0]), (t, iv.start, iv.end)) for iv in ints) / 2)
+                if not g.free_symbols:
+                    esperado = _S(g * area_signo)
+                    b.append(T(f"La curva es cerrada y plana, y el campo es suave en todo $\\mathbb{{R}}^2$: $\\oint P\\,dx+Q\\,dy=\\iint_D\\left(\\dfrac{{\\partial Q}}{{\\partial x}}-\\dfrac{{\\partial P}}{{\\partial y}}\\right)dA$. Aquí el integrando de Green es la constante ${_l(g)}$ y el área (con signo, positiva si es antihoraria) es ${_l(area_signo)}$, "
+                               f"así que la integral vale ${_l(g)}\\cdot{_l(area_signo)}={_l(esperado)}$" + (" ✅ **coincide**." if exacto and _S(esperado - total) == 0 else ".")))
+                else:
+                    b.append(T(f"El integrando de Green es $\\dfrac{{\\partial Q}}{{\\partial x}}-\\dfrac{{\\partial P}}{{\\partial y}}={_l(g)}$: si la curva es simple, la integral de línea es igual a la integral **doble** de eso sobre la región encerrada (usa ∬ para comprobarlo)."))
             datos["green_integrando"] = g
     if modo == "flujo" and cerrada:
         P_, Q_ = Fc

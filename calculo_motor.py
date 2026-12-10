@@ -171,11 +171,16 @@ def lim(expr, x, a, direccion="+-"):
             izq, der = lim(expr, x, a, "-"), lim(expr, x, a, "+")
             if izq is None or der is None:
                 return None
-            return izq if izq == der else sp.zoo
+            return izq if _igual(izq, der) else sp.zoo
         expr = _resolver_trozos(expr, x, a, -1 if direccion == "-" else 1)
-        direccion = "+-" if a in (sp.oo, -sp.oo) else direccion
     try:
-        r = sp.limit(expr, x, a, direccion)
+        if a == -sp.oo:
+            u_pos = sp.Dummy("u", real=True, positive=True)
+            r = sp.limit(expr.subs(x, -u_pos), u_pos, sp.oo)
+        elif a == sp.oo:
+            r = sp.limit(expr, x, sp.oo)
+        else:
+            r = sp.limit(expr, x, a, direccion)
     except Exception:  # noqa: BLE001
         return None
     if r.has(sp.Limit):
@@ -589,7 +594,7 @@ def monotonia_extremos(expr, x):
     except Exception:  # noqa: BLE001
         pass
     b.append(L(f"f'(x)={sp.latex(f1)}"))
-    dom = _dom_1d(expr, x)
+    huecos_dom, dom = _candidatos(expr, x)
     crit, nota = sol_reales(f1, x)
     # puntos donde f' no existe pero f sí (picos, tangentes verticales)
     sing = []
@@ -612,8 +617,9 @@ def monotonia_extremos(expr, x):
     if sing:
         b.append(T("Donde $f'$ no existe pero $f$ sí:  " + ", ".join(f"$x={sp.latex(c)}$" for c in sing)))
 
-    rangos = _intervalos(puntos)
-    # también cortar por huecos del dominio para que el signo tenga sentido
+    # Cortar también por asíntotas/huecos del dominio para que cada intervalo sea continuo
+    cortes_totales = sorted(set(puntos) | set(huecos_dom), key=lambda p: _flt(p))
+    rangos = _intervalos(cortes_totales)
     filas = []
     for a, bb, prueba in rangos:
         s = _signo(f1, x, prueba)
@@ -640,7 +646,7 @@ def monotonia_extremos(expr, x):
             if sg is not None:
                 tipo = "mínimo local" if sg > 0 else "máximo local"
         if tipo is None:
-            vecinos = [p for p in puntos if p != c]
+            vecinos = [p for p in cortes_totales if p != c]
             d = min([abs(_flt(p) - _flt(c)) for p in vecinos] + [2.0]) / 2
             sl = _signo(f1, x, c - sp.Float(d, 15))
             sr = _signo(f1, x, c + sp.Float(d, 15))
@@ -656,7 +662,7 @@ def monotonia_extremos(expr, x):
                     "se usa el cambio de signo de $f'$."))
     elif puntos:
         b.append(T("Ningún punto crítico es un extremo local."))
-    return res(b, derivada=f1, criticos=puntos, extremos=[(c, fc, t) for c, fc, t in extremos])
+    return res(b, derivada=f1, criticos=puntos, extremos=[(c, fc, t) for c, fc, t in extremos], tramos=filas)
 
 
 @_op
@@ -670,13 +676,14 @@ def concavidad(expr, x):
     except Exception:  # noqa: BLE001
         pass
     b.append(L(f"f''(x)={sp.latex(f2)}"))
-    dom = _dom_1d(expr, x)
+    huecos_dom, dom = _candidatos(expr, x)
     cand, nota = sol_reales(f2, x)
     cand = [c for c in cand if dom.contains(c) == True]  # noqa: E712
     if nota == "no_resuelto":
         b.append(AV("No pude resolver $f''(x)=0$ de forma exacta; la lista de inflexiones puede estar incompleta."))
+    cortes_conc = sorted(set(cand) | set(huecos_dom), key=lambda p: _flt(p))
     filas, signos = [], []
-    for a, bb, prueba in _intervalos(cand):
+    for a, bb, prueba in _intervalos(cortes_conc):
         s = _signo(f2, x, prueba)
         if s is None:
             continue
@@ -690,7 +697,8 @@ def concavidad(expr, x):
         fc = _valor_en(expr, {x: c})
         if fc is None or _clase(fc) != "fin":
             continue
-        d = 0.5
+        vecinos = [p for p in cortes_conc if p != c]
+        d = min([abs(_flt(p) - _flt(c)) for p in vecinos] + [1.0]) / 2
         sl, sr = _signo(f2, x, c - sp.Float(d, 15)), _signo(f2, x, c + sp.Float(d, 15))
         if sl is not None and sr is not None and sl != sr and sl != 0 and sr != 0:
             infl.append((c, fc))
@@ -698,7 +706,22 @@ def concavidad(expr, x):
         b += [H("Puntos de inflexión"), TAB(["x", "f(x)"], [[m(c), m(fc)] for c, fc in infl])]
     else:
         b.append(T("**Puntos de inflexión:** ninguno (la concavidad no cambia)."))
-    return res(b, segunda=f2, inflexion=infl)
+    return res(b, segunda=f2, inflexion=infl, tramos=filas)
+
+
+@_op
+def analisis_completo_1d(expr, x):
+    """Ejecuta las 7 etapas del análisis completo de 1 variable en una sola llamada al proceso trabajador."""
+    partes = {
+        "dominio": dominio(expr),
+        "ceros_cortes": ceros_cortes(expr, x),
+        "simetria_periodo": simetria_periodo(expr, x),
+        "continuidad_1d": continuidad_1d(expr, x),
+        "asintotas": asintotas(expr, x),
+        "monotonia_extremos": monotonia_extremos(expr, x),
+        "concavidad": concavidad(expr, x),
+    }
+    return res([], partes=partes)
 
 
 @_op
@@ -1254,7 +1277,7 @@ def tangente(expr, vars_, punto):
         real = _valor_en(expr, {k: sp.Float(val, 30) for k, val in q.items()})
         aprox = lin.subs({k: sp.Float(val, 30) for k, val in q.items()})
         if real is not None and _flt(real) is not None:
-            filas.append([lx(dlt) if False else f"${sp.latex(dlt)}$", _num_str(real, 10), _num_str(aprox, 10),
+            filas.append([f"${sp.latex(dlt)}$", _num_str(real, 10), _num_str(aprox, 10),
                           _num_str(abs(sp.N(real - aprox, 15)), 3)])
     if filas:
         b.append(TAB(["desplazamiento (en cada variable)", "f real", "L (tangente)", "error"], filas))
@@ -2129,7 +2152,7 @@ def _serie_core(a, nn, n0, detalle=True, buscar_absoluta=True):
         if positivo and tend in ("decreciente", "no creciente") and _clase(Lb) == "fin" and Lb == 0:
             b.append(OK("Se cumplen las tres condiciones de Leibniz → la serie **CONVERGE**."))
             if buscar_absoluta:
-                bl2, v2, _ = _serie_core(sp.Abs(bn) if False else bn, nn, n0, detalle=False, buscar_absoluta=False)
+                bl2, v2, _ = _serie_core(bn, nn, n0, detalle=False, buscar_absoluta=False)
                 if v2 == "conv":
                     b.append(OK("Además $\\sum |a_n|$ también converge → **converge ABSOLUTAMENTE**."))
                     return b, "conv", "absoluta"
@@ -2196,8 +2219,8 @@ def _serie_core(a, nn, n0, detalle=True, buscar_absoluta=True):
             if _flt(p_est) > 1:
                 b.append(OK(f"Como $\\sum 1/n^{{{lx(p_est)}}}$ converge ($p>1$), la serie **CONVERGE ABSOLUTAMENTE**."))
                 return b, "conv", "absoluta"
-            b.append(AV(f"Como $\\sum 1/n^{{{lx(p_est)}}}$ diverge ($p\\le1$), $\\sum|a_n|$ **diverge**."
-                        + (" Si la serie no es de términos positivos, esto no basta para decidir la serie original." if True else "")))
+            b.append(AV(f"Como $\\sum 1/n^{{{lx(p_est)}}}$ diverge ($p\\le1$), $\\sum|a_n|$ **diverge**. "
+                        "Si la serie no es de términos positivos, esto no basta para decidir la serie original."))
             if all(v is None or v >= 0 for v in _valores_numericos(a, nn, n0, 200)):
                 return b, "div", None
         else:

@@ -79,7 +79,7 @@ class Gradiente(sp.Function):
 # 1. TOKENIZADOR Y PARSER DE LaTeX
 # ==============================================================================
 _MAX_LONGITUD = 2000
-_MAX_BITS = 200_000        # tope para potencias numéricas (evita 9^(9^9) y similares)
+_MAX_BITS = 14_000         # tope para potencias numéricas (< 4300 dígitos decimales de Python 3.11+ y evita 9^(9^9))
 _MAX_EXP_SIMBOLICO = 10_000
 _MAX_FACTORIAL = 5000
 
@@ -737,10 +737,10 @@ class _Parser:
             if len(libres) != 1:
                 raise ErrorLatex("La prima (f′) necesita una expresión con UNA sola variable; con varias usa d/dx o ∂/∂x.")
             return sp.Derivative(base, (libres[0], exp.k))
-        if exp is _COMPL:
+        if exp is _COMPL or (es_conjunto(base) and isinstance(exp, sp.Symbol) and exp.name == "c"):
             if es_conjunto(base):
                 return complemento(base)
-            return _pot(base, sp.Symbol("c", real=True))
+            return _pot(base, sp.Symbol("c", real=self.reales))
         if isinstance(base, (Punto, Vector, Lista)) or es_conjunto(base):
             raise ErrorLatex("Los puntos, vectores, listas y conjuntos no se elevan a una potencia. (Para la norma al cuadrado: ‖v‖².)")
         return _pot(base, exp)
@@ -1261,7 +1261,7 @@ class _Parser:
             return self.raiz()
         if tok == r"\binom":
             n, k = self.grupo(), self.grupo()
-            if n.is_Integer and n > _MAX_FACTORIAL:
+            if (n.is_Integer and abs(int(n)) > _MAX_FACTORIAL) or (k.is_Integer and abs(int(k)) > _MAX_FACTORIAL):
                 raise ErrorLatex("Ese coeficiente binomial es demasiado grande.")
             return sp.binomial(n, k)
         if tok == r"\left":
@@ -1615,9 +1615,19 @@ class _Parser:
         rest = [t for t in self.t[self.p:]]
         i = len(rest)
         difs: list = []
-        while i >= 2 and rest[i - 2] == "d" and (len(rest[i - 1]) == 1 and rest[i - 1].isalpha() or rest[i - 1].startswith("\\")):
-            difs.insert(0, rest[i - 1])
-            i -= 2
+        while i >= 2:
+            v_tok = rest[i - 1]
+            es_var = (len(v_tok) == 1 and v_tok.isalpha()) or v_tok.startswith("\\")
+            if not es_var:
+                break
+            if rest[i - 2] == "d":
+                difs.insert(0, v_tok)
+                i -= 2
+            elif i >= 5 and rest[i - 5:i - 1] == [r"\mathrm", "{", "d", "}"]:
+                difs.insert(0, v_tok)
+                i -= 5
+            else:
+                break
         if not difs:
             raise ErrorLatex("A la integral le faltan los diferenciales al final: dA o dV, o dx dy (dz).")
         xyz = variables_campo_por_nombre = None
@@ -1866,15 +1876,18 @@ def _unificar_indexados(obj):
     """
     if not isinstance(obj, sp.Basic):
         return obj
-    bases = {ib.label.name for ib in obj.atoms(sp.IndexedBase)}
-    if not bases:
+    bases_map = {ib.label.name: ib for ib in obj.atoms(sp.IndexedBase)}
+    if not bases_map:
         return obj
+    syms_por_nombre = {s.name: s for s in obj.free_symbols if isinstance(s, sp.Symbol)}
     cambios = {}
     for sym in obj.free_symbols:
         if isinstance(sym, sp.Symbol) and "_" in sym.name:
             b, _, w = sym.name.partition("_")
-            if b in bases and w.isalpha():
-                cambios[sym] = sp.IndexedBase(b, real=True)[sp.Symbol(w, real=True)]
+            if b in bases_map and w.isalpha():
+                ib = bases_map[b]
+                idx_sym = syms_por_nombre.get(w) or (sp.Symbol(w, real=True) if sym.is_real else sp.Symbol(w))
+                cambios[sym] = ib[idx_sym]
     return obj.xreplace(cambios) if cambios else obj
 
 
@@ -1899,11 +1912,14 @@ def _pot(base, exp):
             bits = float("inf")
         if bits > _MAX_BITS:
             raise ErrorLatex("Esa potencia numérica es demasiado grande para calcularla aquí.")
-    elif getattr(exp, "is_Number", False) and getattr(base, "free_symbols", None):
+    elif getattr(exp, "is_Number", False) or (isinstance(exp, sp.Basic) and not exp.free_symbols):
         try:
-            if abs(float(exp)) > _MAX_EXP_SIMBOLICO:
+            exp_val = abs(complex(sp.N(exp)))
+            if exp_val > _MAX_EXP_SIMBOLICO:
                 raise ErrorLatex("El exponente es demasiado grande para analizar simbólicamente esta expresión.")
-        except (OverflowError, ValueError, TypeError):
+        except ErrorLatex:
+            raise
+        except Exception:
             raise ErrorLatex("El exponente es demasiado grande para analizar simbólicamente esta expresión.") from None
     return base ** exp
 
@@ -2133,7 +2149,10 @@ def _v(e) -> tuple[str, int]:
     try:
         return _v_inner(e)
     except Exception:  # noqa: BLE001
-        return str(e), 0
+        try:
+            return str(e), 0
+        except Exception:  # noqa: BLE001
+            return "un número entero muy grande", 0
 
 
 def _tup(t, a="(", b=")") -> str:
@@ -2191,7 +2210,12 @@ def _v_inner(e) -> tuple[str, int]:
     if e == sp.false:
         return "una condición siempre falsa", 5
     if e.is_Integer:
-        return (str(int(e)), 0) if e >= 0 else (f"menos {abs(int(e))}", 3)
+        val_int = int(e)
+        if abs(val_int).bit_length() > 12_000:
+            aprox_dig = int(abs(val_int).bit_length() * 0.30103) + 1
+            pref = "menos " if val_int < 0 else ""
+            return f"{pref}un entero de aproximadamente {aprox_dig} cifras", (3 if val_int < 0 else 0)
+        return (str(val_int), 0) if val_int >= 0 else (f"menos {abs(val_int)}", 3)
     if e.is_Rational:
         return (f"{e.p}/{e.q}", 0) if e > 0 else (f"menos {abs(e.p)}/{e.q}", 3)
     if e.is_Float:
@@ -2700,11 +2724,21 @@ def _diag_basico(obj, latex: str = "") -> list[dict]:
         vs = _variables(obj)
         if len(vs) > 4:
             r.append(_a("aviso", f"Hay {len(vs)} variables. Con más de 3, las gráficas y la Hessiana se limitan o se omiten."))
-        if vs and obj.count_ops() < 80:
+        if vs and obj.count_ops() < 60 and not obj.has(*_OPERACIONES):
             try:
-                s = sp.simplify(obj)
-                if not s.free_symbols and not obj.has(*_OPERACIONES):
-                    r.append(_a("info", f"Aunque aparecen variables, la expresión se simplifica a la constante ${sp.latex(s)}$."))
+                # Sondeo numérico rápido en 3 puntos antes de invocar sp.simplify en el hilo principal
+                pts_sondeo = (0.37, 1.13, -0.71)
+                vals_sondeo = []
+                for idx_p, p_base in enumerate(pts_sondeo):
+                    sub_p = {v_i: sp.Float(p_base + 0.19 * k_i) for k_i, v_i in enumerate(vs)}
+                    v_ev = complex(sp.N(obj.subs(sub_p), 14))
+                    if math.isfinite(v_ev.real) and math.isfinite(v_ev.imag):
+                        vals_sondeo.append(v_ev)
+                posible_const = len(vals_sondeo) >= 2 and all(abs(v_ev - vals_sondeo[0]) < 1e-7 for v_ev in vals_sondeo[1:])
+                if posible_const:
+                    s = sp.simplify(obj)
+                    if not s.free_symbols:
+                        r.append(_a("info", f"Aunque aparecen variables, la expresión se simplifica a la constante ${sp.latex(s)}$."))
             except Exception:  # noqa: BLE001
                 pass
         if isinstance(obj, sp.Piecewise):

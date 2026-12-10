@@ -94,12 +94,15 @@ def _rect(region):
         if P.degree() != 1:
             return None
         a, b = P.all_coeffs()
+        fa = _flt(a)
+        if fa is None or abs(fa) < 1e-14:
+            return None
         raiz = sp.simplify(-b / a)
         lo, hi = lim.get(v, [None, None])
-        if a > 0:
-            hi = raiz
+        if fa > 0:
+            hi = raiz if hi is None else sp.Min(hi, raiz)
         else:
-            lo = raiz
+            lo = raiz if lo is None else sp.Max(lo, raiz)
         lim[v] = [lo, hi]
     if set(lim) != set(region.vars) or any(l is None or h is None for l, h in lim.values()):
         return None
@@ -339,7 +342,7 @@ def teorema_green(campo, region):
     R = region.region(X) if isinstance(region, Bola) else region
     b = [H("Teorema de Green"), L(r"\oint_{\partial D}P\,dx+Q\,dy=\iint_D\left(\frac{\partial Q}{\partial x}-\frac{\partial P}{\partial y}\right)dA"),
          T("Campo: $\\mathbf{F}=" + _lv([P, Q]) + "$. Integrando de Green: $Q_x-P_y=" + _l(g) + "$. La frontera se recorre en sentido **antihorario**.")]
-    lado_doble, m = integrar_region(g, R, list(X)) if not isinstance(region, Bola) or True else (None, None)
+    lado_doble, m = integrar_region(g, R, list(X))
     b += [H("Lado izquierdo: integral doble"), L(r"\iint_D\left(" + _l(g) + r"\right)dA=" + _exacto(lado_doble))]
     # frontera
     if isinstance(region, Bola):

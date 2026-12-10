@@ -312,8 +312,22 @@ def _layout_calculo() -> dict:
     return {"tabs": [_tab_123(), _tab_fx(), _tab_trig(), _tab_abc(), _tab_simbolos(), _tab_rn()]}
 
 
+def _layout_edo() -> dict:
+    """Layout para Ecuaciones Diferenciales y Álgebra (sin las pestañas de conjuntos/lógica #&* ni ℝⁿ)."""
+    return {"tabs": [_tab_123(), _tab_fx(), _tab_trig(), _tab_abc()]}
+
+
+def _layout_economia() -> dict:
+    """Layout compacto para Microeconomía y Finanzas (números, funciones elementales y variables)."""
+    return {"tabs": [_tab_123(), _tab_fx(), _tab_abc()]}
+
+
 # Registro de layouts. Para otro módulo: LAYOUTS["matrices"] = {"tabs": [...]}
-LAYOUTS: dict[str, dict] = {"calculo": _layout_calculo()}
+LAYOUTS: dict[str, dict] = {
+    "calculo": _layout_calculo(),
+    "edo": _layout_edo(),
+    "economia": _layout_economia(),
+}
 
 
 # ==============================================================================

@@ -4,7 +4,7 @@ import streamlit as st
 
 
 def cargar_estilos_globales():
-    """Aplica el diseño institucional unificado de MATHESIS V0.3 a todas las páginas."""
+    """Aplica el diseño institucional unificado de MATHESIS a todas las páginas."""
     st.markdown("""
         <style>
         /* 1. VISIBILIDAD DEL MENÚ Y ESPACIADO PRINCIPAL */
@@ -92,10 +92,10 @@ def cargar_estilos_globales():
 
         /* 5. ESTILIZADO GLOBAL PARA SUBTÍTULOS (H2, H3) */
         .stMarkdown h2, [data-testid="stHeader"] h2 {
-            color: #38bdf8 !important;
+            color: #0284c7 !important;
             font-size: 1.35rem !important;
             font-weight: 800 !important;
-            border-bottom: 2px solid rgba(56, 189, 248, 0.3) !important;
+            border-bottom: 2px solid rgba(2, 132, 199, 0.3) !important;
             padding-bottom: 6px !important;
             margin-top: 1.2rem !important;
             margin-bottom: 1.0rem !important;
@@ -103,7 +103,7 @@ def cargar_estilos_globales():
         }
 
         .stMarkdown h3, [data-testid="stSubheader"] h3 {
-            color: #38bdf8 !important;
+            color: #0284c7 !important;
             font-size: 1.15rem !important;
             font-weight: 700 !important;
             border-left: 4px solid #0284c7 !important;
@@ -141,10 +141,10 @@ def cargar_estilos_globales():
         }
 
         .card-subheader-title {
-            color: #38bdf8 !important;
+            color: #0284c7 !important;
             font-size: 15px;
             font-weight: 700;
-            border-bottom: 2px solid rgba(56, 189, 248, 0.3);
+            border-bottom: 2px solid rgba(2, 132, 199, 0.3);
             padding-bottom: 6px;
             margin-top: 10px;
             margin-bottom: 12px;

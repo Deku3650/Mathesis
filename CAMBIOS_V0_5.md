@@ -1,3 +1,34 @@
+# Mathesis v1.0 — Arquitectura modular, Teoría del Riesgo Colectivo (Panjer / Lundberg) y Reportes LaTeX
+
+## Cierre integral del Roadmap aprobado
+- **Arquitectura modularizada en paquetes (`nucleo/`, `ui/`, `utils.py`)**: separación limpia entre `nucleo/seguridad.py` (parser simbólico con auditoría AST previa `evaluate=False`, límites de tiempo y sanitización KaTeX sin depender de Streamlit), `nucleo/persistencia.py` (respaldo/restauración JSON segura y generador académico Markdown/$\LaTeX$) y `ui/constructores_lineal.py` (componentes reutilizables de UI e inventario), manteniendo `utils.py` como fachada 100 % retrocompatible.
+- **Teoría del Riesgo Colectivo, Reaseguro y Ruina (`actuarial_motor.py`, `pages/11_Calculo_Actuarial.py`)**: **Recursión exacta de Panjer** para toda la familia $(a, b, 0)$ (Poisson, Binomial y Binomial Negativa compuesta), valuación exacta de contratos **Stop-Loss y capas XL** libre de error de truncamiento ($\mathbb{E}[(S-d)_+] = \mathbb{E}[S] - \sum_{s=0}^{d-1}(1-F_S(s))$), y **Teoría de la Ruina de Cramér–Lundberg** (coeficiente de ajuste $R$ y decaimiento exponencial $\psi(u) \le e^{-Ru}$).
+- **Optimizaciones de hilo principal y memoria (`interprete_latex.py`, `calculo_conjuntos.py`, `pages/9_Calculo.py`)**: sondeo numérico previo a `sp.simplify` en `diagnosticar()`, compilación única de `sp.lambdify` en regiones topológicas con cota DNF, eliminación de `matplotlib.pyplot` en `9_Calculo.py` a favor de limpieza OO `Figure.clf()` y claves estables de ventana en `st.session_state`.
+- **Exportación académica transversal (`widget_exportar_reporte`)**: descarga y vista previa de reportes en Markdown/$\LaTeX$ en Finanzas, Microeconomía, Cálculo, Probabilidad y Cálculo Actuarial.
+
+---
+
+# Mathesis v0.6 — Módulos de Probabilidad y Cálculo Actuarial (Vida), IPC unificado y exportación
+
+## Nuevos módulos y capacidades (Fases 2 y 3 del Roadmap)
+- **Módulo 10 — Probabilidad y Modelos de Pérdida (`probabilidad_motor.py`, `pages/10_Probabilidad.py`)**: 6 distribuciones discretas y 11 continuas/actuariales evaluadas con funciones especiales propias de doble precisión (sin dependencia obligatoria de SciPy), cuantiles exactos, **Value-at-Risk ($\operatorname{VaR}_\alpha$)** y **Tail-VaR ($\operatorname{TVaR}_\alpha$)**, normalización simbólica de densidades $c\,g(x)$, vector Normal Bivariado con exportación directa de $\Sigma$ al inventario de matrices, y simulador Monte Carlo de la Ley de los Grandes Números y Teorema Central del Límite.
+- **Módulo 11 — Cálculo Actuarial I: Vida (`actuarial_motor.py`, `pages/11_Calculo_Actuarial.py`)**: Tablas regulatorias mexicanas calibradas (**CNSF EMSSA-09** y **CNSF 2000-I**, Hombres y Mujeres) y leyes de **Makeham, Gompertz y De Moivre**; funciones biométricas con identidad exacta UDD ($\mathring{e}_x = e_x + 1/2$); valores conmutados ($D_x, N_x, S_x, C_x, M_x, R_x$) con importación opcional de TEA desde `mis_inversiones`; seguros de vida discretos/continuos con segundo momento ${}^2A$ y riesgo individual $\sigma(Z)$; anualidades contingentes (incluyendo fraccionarias $m$-ésimas por Woolhouse); primas netas y comerciales con gastos ($\alpha,\beta,\gamma$); y **reservas matemáticas prospectivas $\equiv$ retrospectivas** con descomposición recursiva de Fackler (prima de riesgo, prima de ahorro y capital en riesgo).
+- **Optimización IPC y Exportación Académica (`calculo_motor.py`, `pages/9_Calculo.py`, `utils.py`, `Inicio.py`)**: operación compuesta `analisis_completo_1d` (reduce 7 viajes IPC a 1 sola llamada al subproceso trabajador), descarga de desarrollos de Cálculo en Markdown/LaTeX (`.md`) y respaldo/restauración segura del inventario de sesión en `.json` reconstruido exclusivamente con `parse_seguro` (cero `eval`/`pickle`).
+- **Pruebas ampliadas (`tests/test_probabilidad_actuarial.py`)**: 21 baterías automatizadas multiplataforma.
+
+---
+
+# Mathesis v0.5.2 — correcciones integrales, seguridad y suite multiplataforma
+
+## Correcciones críticas respecto de v0.5.1
+- **Motor de Cálculo (`calculo_motor.py`)**: restaurada la comparación simbólica `_igual(izq, der)` en límites bilaterales; corregido el bug de `sp.limit(..., dir="+-")` en $-\infty$ (`lim(2**n, n, -oo) == 0`); restaurada la partición de intervalos en huecos del dominio y asíntotas verticales en `monotonia_extremos` y `concavidad`.
+- **Seguridad anti-DoS y sanitización KaTeX (`utils.py`, `interprete_latex.py`, `estructuras.py`)**: bloqueo inmediato de torres de potencias, exponentes/factoriales masivos, potencias irracionales gigantes y coeficientes binomiales astronómicos; nueva función `latex_identificador` que evita errores `KaTeX parse error: Double subscript` en nombres con múltiples guiones bajos; soporte para `A^c` sin llaves y preservación de dimensión en `complemento(Espacio(n))`.
+- **Topología, lógica, gráficas, sumas y cálculo vectorial (`calculo_conjuntos.py`, `calculo_graficas.py`, `calculo_vectorial.py`, `calculo_sumas.py`, `calculo_integrales_multiples.py`, `calculo_superficies.py`, `calculo_curvas.py`)**: tratamiento canónico de bolas y esferas de radio $r=0$; rechazo de argumentos mixtos proposicionales/reales; graficación de la rama real negativa en raíces impares ($\sqrt[3]{x}$); soporte de campos nulos en 3D; detección de no conservatividad por circulación en campos vórtice cilíndricos ($\mathbb{R}^3$) y elípticos ($\mathbb{R}^2$); formato exacto de factores compuestos en productorias; eliminación de estado global mutable en integrales múltiples.
+- **Módulos 1 a 9 (`pages/1_Geometria.py` – `pages/9_Calculo.py`)**: nuevo submódulo de **El Plano en $\mathbb{R}^3$** y trazas exactas en Geometría; verificaciones hermíticas/unitarias y permutación $P$ de $PA=LU$ en Matrices; corrección del cambio de base desde bases no canónicas en Transformaciones; alineación de coeficientes de Bézout en Álgebra Superior; producto interno hermítico en $\mathbb{C}^n$, Gram–Schmidt sobre conjuntos generadores L.D. y grados de libertad exactos en Rouché–Frobenius; frecuencia de cupón anualizada y detección de múltiples TIR en Finanzas; plano Traza–Determinante, manejo de equilibrios degenerados ($\det A=0$) y filtro numérico contra *casus irreducibilis* en EDOs; sliders seguros, sombreado exacto de excedentes y equilibrios de esquina en Cournot/Stackelberg/Cártel en Microeconomía.
+- **Pruebas y CI (`tests/`, `.github/workflows/ci.yml`)**: suite integrada de **20 baterías** 100 % compatible con Windows, macOS y Linux (`python tests/correr_pruebas.py`), sin archivos duplicados temporales, más flujo de Integración Continua en GitHub Actions.
+
+---
+
 # Mathesis v0.5 — cambios respecto de v0.3
 
 ## Cálculo vectorial e integrales (Cálculo 3 y 4)

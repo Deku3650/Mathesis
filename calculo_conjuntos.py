@@ -534,6 +534,36 @@ def _bloques_bola(B: Bola) -> tuple:
             + "$, radio $" + sp.latex(r) + f"$, en ℝ^{n}. Los puntos se miden con la distancia euclidiana."
         ),
     ]
+    if sp.simplify(r) == 0:
+        if not B.cerrada and not B.esfera:
+            tabla = [
+                ["¿Abierta?", "sí", "radio 0: la bola abierta es el conjunto vacío ∅"],
+                ["¿Cerrada?", "sí", "el conjunto vacío es cerrado"],
+                ["¿Acotada?", "sí", "es vacío"],
+                ["¿Compacta?", "sí", "cerrada y acotada"],
+                ["¿Conexa?", "sí", "por vacuidad"],
+                ["¿Convexa?", "sí", "por vacuidad"],
+                ["Diámetro", "$0$", "conjunto vacío"],
+                ["Interior", r"$\varnothing$", ""],
+                ["Cerradura", r"$\varnothing$", ""],
+                ["Frontera", r"$\varnothing$", ""],
+            ]
+            b += [H("Propiedades"), TAB(["propiedad", "valor", "por qué"], tabla), IN("Con radio $r=0$, la bola abierta $B_0(c)$ es el **conjunto vacío** $\\varnothing$. Rigor: **exacto**.")]
+            return b, {"bola": B, "vacio": True, "abierto": True, "cerrado": True, "compacto": True}
+        tabla = [
+            ["¿Abierta?", "no", "un punto aislado en ℝⁿ no es abierto"],
+            ["¿Cerrada?", "sí", "todo conjunto finito (un solo punto) es cerrado"],
+            ["¿Acotada?", "sí", "se reduce al centro"],
+            ["¿Compacta?", "sí", "cerrada y acotada"],
+            ["¿Conexa?", "sí", "un solo punto es conexo"],
+            ["¿Convexa?", "sí", "un solo punto siempre es convexo"],
+            ["Diámetro", "$0$", "2r = 0"],
+            ["Interior", r"$\varnothing$", "no contiene bolas abiertas de radio positivo"],
+            ["Cerradura", "ella misma ($\\{c\\}$)", ""],
+            ["Frontera", "ella misma ($\\{c\\}$)", ""],
+        ]
+        b += [H("Propiedades"), TAB(["propiedad", "valor", "por qué"], tabla), IN("Con radio $r=0$, la bola cerrada y la esfera se reducen al **punto único** $\\{c\\}$. Rigor: **exacto**.")]
+        return b, {"bola": B, "vacio": False, "abierto": False, "cerrado": True, "compacto": True}
     tabla = [
         ["¿Abierta?", "no" if (B.cerrada or B.esfera) else "sí", "toda bola abierta es un conjunto abierto"],
         ["¿Cerrada?", "sí" if (B.cerrada or B.esfera) else "no", "contiene todo su borde" if B.cerrada or B.esfera else "no contiene su borde (la esfera)"],
@@ -579,11 +609,14 @@ def _lambdify_cond(R):
 
 
 def _conjunciones(cond):
-    if sp.count_ops(cond) > 300:
+    if sp.count_ops(cond) > 300 or len(cond.atoms(sp.core.relational.Relational)) > 16:
         raise ErrorCalculo("La condición es demasiado larga para analizar su topología por desigualdades.")
     d = sp.to_dnf(cond, simplify=False)
+    clausulas = list(d.args) if isinstance(d, sp.Or) else [d]
+    if len(clausulas) > 128:
+        raise ErrorCalculo("La condición genera demasiadas ramas disyuntivas para analizar su topología.")
     out = []
-    for c in (d.args if isinstance(d, sp.Or) else [d]):
+    for c in clausulas:
         if c == sp.false:
             continue
         if c == sp.true:
@@ -633,9 +666,9 @@ def _ventana_region(R, B=12.0):
     return B
 
 
-def _acotacion(R):
+def _acotacion(R, fn_cond=None):
     """(veredicto, detalle, caja). veredicto: 'no' (hay un testigo lejano), 'prob' (no se encontró ninguno) o None."""
-    f = _lambdify_cond(R)
+    f = fn_cond if fn_cond is not None else _lambdify_cond(R)
     if f is None:
         return None, "no se pudo evaluar la condición numéricamente", None
     n = R.n
@@ -658,9 +691,9 @@ def _acotacion(R):
     return "prob", "no se encontró ningún punto lejano del origen (hasta distancia 10⁶)", None
 
 
-def _montecarlo(R, B=12.0, N=240_000):
+def _montecarlo(R, B=12.0, N=240_000, fn_cond=None):
     """(fracción, caja de puntos dentro, error estándar) en [−B, B]ⁿ; None si no se pudo evaluar."""
-    f = _lambdify_cond(R)
+    f = fn_cond if fn_cond is not None else _lambdify_cond(R)
     if f is None:
         return None
     n = R.n
@@ -737,28 +770,44 @@ def _bloques_region(R: Region) -> tuple:
         ]
         return b, datos
     ops = [op for c in conjs for _, op in c]
-    abierto, cerrado = all(o in ("<", ">", "!=") for o in ops), all(o in ("<=", ">=", "=") for o in ops)
+    discont = any(
+        g.has(sp.floor, sp.ceiling, sp.sign) or sp.denom(sp.together(g)).free_symbols & set(R.vars)
+        for c in conjs for g, _ in c
+    )
+    abierto = (not discont) and all(o in ("<", ">", "!=") for o in ops)
+    cerrado = (not discont) and all(o in ("<=", ">=", "=") for o in ops)
     cierre, interior = _cond_de(conjs, "cierre"), _cond_de(conjs, "interior")
     frontera = sp.And(cierre, sp.Not(interior))
-    veredicto, detalle, _ = _acotacion(R)
-    mc = _montecarlo(R)
+    fn_reg = _lambdify_cond(R)
+    veredicto, detalle, _ = _acotacion(R, fn_cond=fn_reg)
+    mc = _montecarlo(R, fn_cond=fn_reg)
+    posible_vacio = mc is not None and mc[0] == 0.0 and all(o != "=" for o in ops)
     acotado_txt = "no" if veredicto == "no" else "probablemente sí (evidencia)" if veredicto == "prob" else "no se pudo determinar"
-    compacto = (
-        "no" if (veredicto == "no" or (not cerrado and not abierto))
-        else ("probablemente sí (cerrado y, según el muestreo, acotado)" if (cerrado and veredicto == "prob") else "no (no es cerrado)" if abierto else "no se pudo determinar")
-    )
-    if abierto and cerrado:
+    if posible_vacio:
+        a_txt = "no se puede asegurar (podría ser vacío)" if not abierto else "**sí**"
+        c_txt = "no se puede asegurar (podría ser vacío)" if not cerrado else "**sí**"
+        compacto = "probablemente sí (si resulta vacío o cerrado y acotado)" if veredicto == "prob" else "no se pudo determinar"
+    elif abierto and cerrado:
         a_txt = c_txt = "sí"
+        compacto = "no" if veredicto == "no" else ("probablemente sí" if veredicto == "prob" else "no se pudo determinar")
     else:
-        a_txt = "**sí**" if abierto else "no se puede asegurar (mezcla desigualdades estrictas y no estrictas)" if not cerrado else "no (tiene puntos de su frontera)"
-        c_txt = "**sí**" if cerrado else "no se puede asegurar (mezcla desigualdades estrictas y no estrictas)" if not abierto else "no (le faltan puntos de su frontera)"
+        a_txt = "**sí**" if abierto else "no se puede asegurar con solo el signo de las desigualdades"
+        c_txt = "**sí**" if cerrado else "no se puede asegurar con solo el signo de las desigualdades"
+        compacto = (
+            "no" if veredicto == "no"
+            else ("probablemente sí (cerrado y, según el muestreo, acotado)" if (cerrado and veredicto == "prob") else "no se puede asegurar con este criterio")
+        )
     filas = [
-        ["¿Abierto?", a_txt, "todas las desigualdades son estrictas (< > ≠)" if abierto else ""],
-        ["¿Cerrado?", c_txt, "todas son no estrictas o igualdades (≤ ≥ =)" if cerrado else ""],
+        ["¿Abierto?", a_txt, "todas las desigualdades son estrictas (< > ≠) con funciones continuas" if abierto else ""],
+        ["¿Cerrado?", c_txt, "todas son no estrictas o igualdades (≤ ≥ =) con funciones continuas" if cerrado else ""],
         ["¿Acotado?", acotado_txt, detalle],
-        ["¿Compacto?", compacto, "compacto = cerrado y acotado"],
+        ["¿Compacto?", compacto, "compacto = cerrado y acotado (Heine–Borel)"],
     ]
     b += [H("Propiedades"), TAB(["propiedad", "valor", "por qué"], filas)]
+    if posible_vacio:
+        b.append(AV("⚠️ Ninguna de las 240,000 muestras aleatorias cayó en el conjunto: **podría ser vacío** (en cuyo caso sería abierto, cerrado y compacto, con interior, cerradura y frontera vacíos) o estar fuera de $[-12,12]^n$."))
+    if len(conjs) > 1:
+        b.append(IN("Nota: para una **unión** de piezas, cambiar cada desigualdad a estricta da $\\operatorname{int}(A)\\cup\\operatorname{int}(B)$, que puede omitir puntos donde dos piezas cerradas se pegan."))
     ri = Region(R.vars, interior, "el interior (criterio)")
     rc = Region(R.vars, cierre, "la cerradura (criterio)")
     rf = Region(R.vars, frontera, "la frontera (criterio)")
@@ -826,6 +875,22 @@ def aplicar_optop(op: OpTop):
     nombre = op.nombre
     if isinstance(S, Bola):
         c, r = S.centro, S.radio
+        if sp.simplify(r) == 0:
+            es_vacia = not S.cerrada and not S.esfera
+            if es_vacia:
+                if nombre in ("int", "cl", "Fr"):
+                    return Region(variables_por_defecto(S.n), sp.false, f"el conjunto vacío en ℝ^{S.n}")
+                if nombre == "ext":
+                    return Espacio(S.n)
+                return sp.Integer(0)
+            pt_reg = Region(variables_por_defecto(S.n), sp.And(*[sp.Eq(v, ci) for v, ci in zip(variables_por_defecto(S.n), c.c)]), f"el punto {c.txt()}", puntos=(c,))
+            if nombre == "int":
+                return Region(variables_por_defecto(S.n), sp.false, f"el conjunto vacío en ℝ^{S.n}")
+            if nombre in ("cl", "Fr"):
+                return pt_reg
+            if nombre == "ext":
+                return complemento(pt_reg)
+            return sp.Integer(0)
         if nombre == "int":
             return sp.S.EmptySet if S.esfera else Bola(c, r, False, False)
         if nombre == "cl":
@@ -939,33 +1004,73 @@ def analizar_conjunto(obj):
             n_ = obj.var
             Lp = M.lim(f, n_, sp.oo)
             Lm = M.lim(f, n_, -sp.oo) if base == sp.S.Integers else None
-            tiende = [v for v in (Lp, Lm) if v is not None and _clase(v) == "fin"]
-            primeros = []
-            for k in range(0 if base != sp.S.Naturals else 1, (0 if base != sp.S.Naturals else 1) + 8):
-                primeros.append(sp.simplify(f.subs(n_, k)))
+            tiende = []
+            for v in (Lp, Lm):
+                if v is not None and _clase(v) == "fin" and all(sp.simplify(v - u) != 0 for u in tiende):
+                    tiende.append(v)
+            rango_k = range(-4, 5) if base == sp.S.Integers else range(0 if base != sp.S.Naturals else 1, (0 if base != sp.S.Naturals else 1) + 8)
+            primeros_raw = []
+            for k in rango_k:
+                try:
+                    vk = sp.simplify(f.subs(n_, k))
+                    if not vk.has(sp.zoo, sp.oo, -sp.oo, sp.nan, sp.I):
+                        primeros_raw.append(vk)
+                except Exception:  # noqa: BLE001
+                    pass
             if base == sp.S.Integers:
-                primeros = sorted({sp.simplify(f.subs(n_, k)) for k in range(-4, 5)}, key=lambda v: float(sp.N(v)))
-            b.append(T("Primeros valores: " + ", ".join("$" + sp.latex(v) + "$" for v in primeros) + ", …"))
-            if tiende:
-                lim_ = tiende[0]
+                primeros = sorted(set(primeros_raw), key=lambda v: float(sp.N(v)))
+            else:
+                primeros = primeros_raw
+            if primeros:
+                b.append(T("Primeros valores definidos: " + ", ".join("$" + sp.latex(v) + "$" for v in primeros) + ", …"))
+            # Verificar si el conjunto imagen es finito (sucesión eventualmente constante)
+            muestra_grande = set()
+            for k in (range(-40, 41) if base == sp.S.Integers else range(1 if base == sp.S.Naturals else 0, 60)):
+                try:
+                    vk = sp.simplify(f.subs(n_, k))
+                    if not vk.has(sp.zoo, sp.oo, -sp.oo, sp.nan, sp.I):
+                        muestra_grande.add(vk)
+                except Exception:  # noqa: BLE001
+                    pass
+            es_finito = len(muestra_grande) > 0 and len(muestra_grande) <= 5 and bool(tiende)
+            diverge_algun_extremo = any(v is not None and _clase(v) in ("+oo", "-oo", "zoo") for v in ((Lp, Lm) if base == sp.S.Integers else (Lp,)))
+            if es_finito:
                 b += [
-                    OK(
-                        "Los valores se **acumulan** en $" + sp.latex(lim_)
-                        + "$ (el límite de la expresión): ese número es un punto de acumulación y **no pertenece** al conjunto (salvo que algún término lo valga)."
-                    ),
+                    OK("El conjunto imagen toma solo un número **finito** de valores distintos: $" + sp.latex(sp.FiniteSet(*sorted(muestra_grande, key=lambda v: float(sp.N(v))))) + "$."),
                     TAB(
                         ["propiedad", "valor"],
                         [
-                            ["¿Cerrado?", "no (le falta el punto de acumulación)"],
+                            ["¿Cerrado?", "sí (todo conjunto finito es cerrado)"],
                             ["¿Abierto?", "no"],
                             ["Interior", "vacío"],
-                            ["Puntos de acumulación", "$" + sp.latex(lim_) + "$"],
-                            ["Cerradura", "el conjunto junto con ese punto"],
+                            ["Puntos de acumulación", "ninguno (es un conjunto finito)"],
                             ["¿Acotado?", "sí"],
                         ],
                     ),
                 ]
-            elif Lp is not None and _clase(Lp) in ("+oo", "-oo"):
+            elif tiende:
+                faltan_acum = [lim_ for lim_ in tiende if lim_ not in muestra_grande and S0.contains(lim_) != True]  # noqa: E712
+                txt_lims = ", ".join("$" + sp.latex(l_) + "$" for l_ in tiende)
+                cerrado_txt = "sí (contiene sus puntos de acumulación)" if not faltan_acum else "no (le falta algún punto de acumulación)"
+                acotado_txt = "no (se aleja sin cota en otro extremo)" if diverge_algun_extremo else "sí"
+                b += [
+                    OK(
+                        "Los valores se **acumulan** en " + txt_lims
+                        + (" (ya pertenece(n) al conjunto)." if not faltan_acum else " (no pertenece(n) al conjunto).")
+                    ),
+                    TAB(
+                        ["propiedad", "valor"],
+                        [
+                            ["¿Cerrado?", cerrado_txt],
+                            ["¿Abierto?", "no"],
+                            ["Interior", "vacío"],
+                            ["Puntos de acumulación", txt_lims],
+                            ["Cerradura", "él mismo" if not faltan_acum else "el conjunto junto con " + txt_lims],
+                            ["¿Acotado?", acotado_txt],
+                        ],
+                    ),
+                ]
+            elif Lp is not None and _clase(Lp) in ("+oo", "-oo") and (base != sp.S.Integers or (Lm is not None and _clase(Lm) in ("+oo", "-oo"))):
                 b += [
                     OK("Los valores **se alejan** sin límite: el conjunto es **discreto**: no tiene puntos de acumulación."),
                     TAB(
@@ -1184,6 +1289,12 @@ def _rac(v, dec=3):
 
 def _comparar_nd(A, B):
     """¿A ⊆ B? para conjuntos de ℝⁿ (n ≥ 2): (valor, texto, rigor, contraejemplo)."""
+    if isinstance(A, Bola) and not A.cerrada and not A.esfera and not A.radio.free_symbols and sp.simplify(A.radio) == 0:
+        return True, "La primera bola abierta tiene radio $0$, así que es el conjunto vacío $\\varnothing$, y $\\varnothing\\subseteq B$ se cumple siempre.", "exacto", None
+    if isinstance(B, Bola) and not B.cerrada and not B.esfera and not B.radio.free_symbols and sp.simplify(B.radio) == 0:
+        if isinstance(A, Bola) and not A.cerrada and not A.esfera and not A.radio.free_symbols and sp.simplify(A.radio) == 0:
+            return True, "Ambas bolas abiertas tienen radio $0$ ($\\varnothing\\subseteq\\varnothing$).", "exacto", None
+        return False, "La segunda bola abierta tiene radio $0$ ($\\varnothing$), y un conjunto no vacío no puede estar contenido en $\\varnothing$.", "exacto", (A.centro if isinstance(A, Bola) else None)
     if isinstance(A, Bola) and isinstance(B, Bola) and not A.esfera and not B.esfera and not (A.radio.free_symbols or B.radio.free_symbols):
         d = sp.simplify(sp.sqrt(sum((u - v) ** 2 for u, v in zip(A.centro.c, B.centro.c))))
         r, s = A.radio, B.radio
@@ -1537,6 +1648,8 @@ def evaluar_logica(expr):
 # ------------------------------------------------------------------ argumentos
 def _forma_argumento(prem, conc):
     ps = list(prem)
+    if len(ps) != 2 or conc in ps:
+        return None, None
     imp = [p for p in ps if isinstance(p, sp.Implies)]
     for p in imp:
         A, B = p.args
@@ -1567,12 +1680,23 @@ def _forma_argumento(prem, conc):
 def evaluar_argumento(arg):
     """Validez de un argumento: premisas ∴ conclusión."""
     prem, conc = arg.premisas, arg.conclusion
-    libres = [v for e in list(prem) + [conc] for v in e.free_symbols if isinstance(v, sp.Symbol)]
-    atomos = sorted({v for v in libres if not v.is_real}, key=lambda v: v.name)
-    if any(v.is_real for v in libres):
-        impl = sp.Implies(sp.And(*prem), conc)
+    impl = sp.Implies(sp.And(*prem), conc)
+    _, atomos, reales = _separar_vars_logicas(impl)
+    if atomos and reales:
+        raise ErrorCalculo("Mezclas letras proposicionales (p, q) con variables reales (x): no se pueden evaluar juntas en un mismo argumento.")
+    if reales:
         r = _logica_real(impl)
-        r["bloques"].insert(0, T("Con relaciones sobre ℝ, el argumento es **válido** si «premisas ⇒ conclusión» se cumple para todos los valores."))
+        clase = r.get("datos", {}).get("clase")
+        b_arg = [H("El argumento sobre ℝ"), L(r",\ ".join(sp.latex(p) for p in prem) + r"\ \therefore\ " + sp.latex(conc)),
+                 T("Con relaciones sobre ℝ, el argumento es **válido** si «premisas ⇒ conclusión» se cumple para todos los valores reales.")]
+        b_arg += r["bloques"][1:]
+        if clase == "tautologia":
+            b_arg.append(OK("El argumento es **VÁLIDO** sobre ℝ."))
+            r["datos"]["valido"] = True
+        elif clase in ("contingencia", "contradiccion"):
+            b_arg.append(AV("El argumento es **INVÁLIDO** sobre ℝ: existen valores reales donde las premisas se cumplen pero la conclusión falla."))
+            r["datos"]["valido"] = False
+        r["bloques"] = b_arg
         return r
     if len(atomos) > 5:
         raise ErrorCalculo("Hay más de 5 letras proposicionales: la tabla tendría más de 32 filas.")
@@ -1781,7 +1905,8 @@ def evaluar_cuantificado(Q):
         IN(texto_rigor),
         H("Su negación"),
         L(_ltx_q(neg)),
-        IN("Negar un enunciado cuantificado cambia ∀ por ∃ (y al revés) y niega la condición interna."),
+        IN("Negar ∄x: P(x) equivale directamente a ∃x: P(x) (sin negar la condición interna)." if Q.cuantificador == "no_existe"
+           else "Negar un enunciado cuantificado cambia ∀ por ∃ (y al revés) y niega la condición interna."),
     ]
     return res(b, valor=val, rigor=rigor, ejemplo=ej, **({"conjunto": base[1], "universo": base[0]} if base else {}))
 
@@ -1887,8 +2012,20 @@ def evaluar_comparacion(obj):
                 (OK if v else AV)(f"**{'Son congruentes' if v else 'NO son congruentes'}** módulo {N}" + (" (tienen el mismo residuo: $a-b$ es múltiplo de $n$)." if v else ".")),
             ]
             return res(b, valor=v)
-        vars_ = sorted((a - c).free_symbols, key=lambda v: v.name)
-        if len(vars_) != 1:
+        todas_vars = sorted(a.free_symbols | c.free_symbols, key=lambda v: v.name)
+        dif_exp = sp.expand(a - c)
+        vars_ = sorted(dif_exp.free_symbols, key=lambda v: v.name)
+        if not vars_:
+            if not dif_exp.is_Integer:
+                raise ErrorCalculo("Los términos independientes deben ser números enteros.")
+            d = int(dif_exp)
+            v = d % N == 0
+            nom_v = sp.latex(todas_vars[0]) if todas_vars else "x"
+            b.append(T(f"Al restar ambos lados, la variable se cancela ($a-b={d}$)."))
+            b.append((OK if v else AV)(f"**Identidad modular:** se cumple para **todo entero** ${nom_v}\\in\\mathbb{{Z}}$." if v
+                                       else f"**Sin solución:** ${d}\\not\\equiv 0\\pmod{{{N}}}$, ningún entero cumple la congruencia."))
+            return res(b, valor=v)
+        if len(vars_) != 1 or len(todas_vars) > 1:
             raise ErrorCalculo("Para resolver una congruencia con letras se admite una sola variable.")
         x = vars_[0]
         P = sp.Poly(sp.expand(a - c), x)

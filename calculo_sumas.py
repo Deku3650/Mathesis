@@ -42,6 +42,29 @@ def _fmt_suma(terminos) -> str:
     return out
 
 
+def _fmt_producto(terminos) -> str:
+    """Une factores con «\\cdot», protegiendo sumas o negativos con paréntesis sin alterar '+' internos."""
+    partes = []
+    for t in terminos:
+        s = _l(t)
+        if isinstance(t, sp.Add) or s.startswith("-"):
+            s = r"\left(" + s + r"\right)"
+        partes.append(s)
+    return r" \cdot ".join(partes)
+
+
+def _desarrollo_prod(f, k, a, b) -> str:
+    """Los primeros y últimos factores de una productoria, unidos limpiamente con \\cdot."""
+    if a.is_Integer and b.is_Integer:
+        n = int(b - a + 1)
+        if n <= 0:
+            return r"\text{(producto vacío: vale 1)}"
+        if n <= _MAX_DESARROLLO:
+            return _fmt_producto([f.subs(k, a + j) for j in range(n)])
+        return _fmt_producto([f.subs(k, a + j) for j in range(3)]) + r" \cdot \cdots \cdot " + _fmt_producto([f.subs(k, b)])
+    return _fmt_producto([f.subs(k, a + j) for j in range(3)]) + r" \cdot \cdots \cdot " + _fmt_producto([f.subs(k, b)])
+
+
 def _desarrollo(f, k, a, b) -> str:
     """Los primeros y últimos términos de la suma, con puntos suspensivos si son muchos."""
     if a.is_Integer and b.is_Integer:
@@ -102,8 +125,7 @@ def _bloques_telescopa(tele, f, k, a, b):
     Fk = F
     Fs = F.subs(k, k + s)
     blo = [H("Suma telescópica")]
-    pat = _l(Fk) + (r"-\left(" + _l(Fs) + r"\right)" if isinstance(Fs, sp.Add) else "-" + _l(Fs)) if False else \
-        _l(Fk) + "-" + (r"\left(" + _l(Fs) + r"\right)" if isinstance(Fs, sp.Add) else _l(Fs))
+    pat = _l(Fk) + "-" + (r"\left(" + _l(Fs) + r"\right)" if isinstance(Fs, sp.Add) else _l(Fs))
     if resto == 0:
         blo.append(T("El término se puede escribir como una **diferencia** de dos valores consecutivos, de modo que casi todo se **cancela** al sumar:"))
         blo.append(L(r"f(" + _l(k) + r")=" + pat))
@@ -442,8 +464,6 @@ def _suma_multiple(obj, b, valores, inicio):
     if total is not None and not total.has(sp.Sum):
         total = _simplificar(sp.simplify(total))
         b.append(OK(f"**Resultado:** ${lx(total)}$" + ("" if total.is_Integer or total.free_symbols else f" $\\approx {_l(sp.N(total, 10))}$")))
-        if len(lims) == 2 and f.is_polynomial() is False:
-            pass
         out = {"valor": total}
     else:
         b.append(AV("No hay una fórmula cerrada con los datos como están; se deja indicada la suma doble."))
@@ -460,7 +480,6 @@ def _telescopa_producto(f, k):
     """f(k) = A(k)/A(k−1)  ó  A(k−1)/A(k). Devuelve (A, s) o None."""
     num, den = sp.fraction(sp.together(f))
     for s in (-1, 1):
-        cand = [num, 1 / den if False else den]
         # f = N(k)/D(k) con D(k) = N(k+s)  ⇒  f = N(k)/N(k+s)
         if sp.simplify(den - num.subs(k, k + s)) == 0:
             return num, s
@@ -474,7 +493,10 @@ def evaluar_producto(obj, valores=None, inicio=1):
     b = [H("La productoria"), L(_l(obj))]
     if bb in (sp.oo, -sp.oo):
         raise ErrorCalculo("Este producto es infinito: se analiza como producto infinito (no con elementos indexados desconocidos).")
-    b += [H("Desarrollo de los factores"), L(_desarrollo(f, k, a, bb).replace(" + ", r" \cdot ").replace("+", r"\cdot "))]
+    if sp.simplify(bb - a + 1).is_negative:
+        b.append(AV("El límite superior es menor que el inferior: la productoria está **vacía** y vale 1 (por convención)."))
+        return res(b, valor=sp.Integer(1))
+    b += [H("Desarrollo de los factores"), L(_desarrollo_prod(f, k, a, bb))]
     valor = None
     tele = _telescopa_producto(f, k)
     if tele:

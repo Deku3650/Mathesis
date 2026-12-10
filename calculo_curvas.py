@@ -236,7 +236,7 @@ def analizar_curva(C, t0=None):
         if n == 2:
             num = _S(rp[0] * rpp[1] - rp[1] * rpp[0])
             ks = _S(num / v ** 3)
-            kappa = _S(sp.Abs(num) / v ** 3) if True else None
+            kappa = _S(sp.Abs(num) / v ** 3)
             if ks.is_nonnegative or ks.is_nonpositive:
                 kappa = _S(sp.Abs(ks))
             b += [T("Para una curva plana:"), L(r"\kappa(t)=\frac{|x'y''-y'x''|}{\left(x'^{2}+y'^{2}\right)^{3/2}}=" + _l(kappa)),
@@ -309,7 +309,7 @@ def analizar_curva(C, t0=None):
     # --- longitud de arco
     b.append(H("Longitud de arco"))
     b.append(L(r"ds=\|\mathbf{r}'(t)\|\,dt=" + _l(v) + r"\,dt"))
-    a_, b_ = dom.start, dom.end if isinstance(dom, sp.Interval) else (None, None)
+    a_, b_ = (dom.start, dom.end) if isinstance(dom, sp.Interval) else (None, None)
     if isinstance(dom, sp.Interval) and a_.is_finite and b_.is_finite:
         try:
             Lg = sp.integrate(v, (t, a_, b_))
@@ -328,7 +328,6 @@ def analizar_curva(C, t0=None):
         b.append(IN(f"No hay un intervalo finito para ${_l(t)}$, así que no hay una longitud total. Escribe el intervalo (por ejemplo ⟨…⟩, 0 ≤ {t} ≤ 2π) para obtenerla."))
     if v.free_symbols == set():
         s = sp.Symbol("s", real=True)
-        t_de_s = (s / v) if True else None
         a0 = a_ if (isinstance(dom, sp.Interval) and a_.is_finite) else 0
         t_s = a0 + s / v
         try:

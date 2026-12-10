@@ -10,18 +10,21 @@ st.set_page_config(
 )
 
 from estilos import cargar_estilos_globales  # noqa: E402
-from utils import inicializar_estado  # noqa: E402
+from utils import exportar_inventario_json, importar_inventario_json, inicializar_estado  # noqa: E402
 
 cargar_estilos_globales()
 inicializar_estado()
 
 
+_RAIZ_APP = os.path.dirname(os.path.abspath(__file__))
+
+
 def _enlace_modulo(ruta: str, titulo: str):
     """Muestra st.page_link si el archivo existe en disco, o el título estilizado si está próximo a integrarse."""
-    if os.path.exists(ruta):
+    if os.path.exists(os.path.join(_RAIZ_APP, ruta)):
         st.page_link(ruta, label=titulo)
     else:
-        st.markdown("**" + titulo + "** *(Próximo módulo V0.3)*")
+        st.markdown("**" + titulo + "** *(Próximo módulo)*")
 
 
 # ==============================================================================
@@ -129,6 +132,7 @@ with col9:
     with st.container(border=True):
         st.markdown('<span class="module-badge">Módulo 09 • Cálculo I a IV</span>', unsafe_allow_html=True)
         _enlace_modulo("pages/9_Calculo.py", "∑ Cálculo, Conjuntos y Lógica")
+        _enlace_modulo("pages/9_Calculo_Guia.py", "📖 Guía de uso de Cálculo")
         st.caption(
             "Teclado matemático interactivo: análisis de funciones en ℝ y ℝⁿ, límites, derivadas, integrales, series, topología y lógica."
         )
@@ -146,10 +150,10 @@ with col10:
 
 with col11:
     with st.container(border=True):
-        st.markdown('<span class="module-badge">Módulo 11 • Cálculo Actuarial I</span>', unsafe_allow_html=True)
-        _enlace_modulo("pages/11_Calculo_Actuarial.py", "🛡️ Cálculo Actuarial (Vida)")
+        st.markdown('<span class="module-badge">Módulo 11 • Cálculo Actuarial I y II</span>', unsafe_allow_html=True)
+        _enlace_modulo("pages/11_Calculo_Actuarial.py", "🛡️ Cálculo Actuarial (Vida y Riesgo)")
         st.caption(
-            "Tablas de mortalidad (Makeham/CNSF), valores conmutados, seguros de vida, anualidades contingentes y reservas."
+            "Tablas CNSF/Makeham, conmutados, seguros, rentas, reservas de Fackler, riesgo colectivo (Panjer), reaseguro y ruina de Lundberg."
         )
 
 with col12:
@@ -159,9 +163,32 @@ with col12:
         n_mat = len(st.session_state.get("mis_matrices", {}))
         n_vec = len(st.session_state.get("mis_vectores", {}))
         n_tl = len(st.session_state.get("mis_transformaciones", {}))
+        n_cmp = len(st.session_state.get("mis_complejos", {}))
+        n_inv = len(st.session_state.get("mis_inversiones", {}))
         st.caption(
-            f"Inventario activo en memoria: {n_mat} matriz(ces), {n_vec} vector(es) y {n_tl} transformación(es) disponibles entre módulos."
+            f"Inventario activo en memoria: {n_mat} matriz(ces), {n_vec} vector(es), {n_tl} transformación(es), "
+            f"{n_cmp} complejo(s) y {n_inv} inversión(es) disponibles entre módulos."
         )
+        with st.expander("💾 Respaldar / Restaurar Sesión (.json)", expanded=False):
+            json_inv = exportar_inventario_json()
+            st.download_button(
+                "⬇️ Exportar inventario (.json)",
+                data=json_inv,
+                file_name="mathesis_inventario.json",
+                mime="application/json",
+                use_container_width=True,
+                key="ini_dl_inv_json",
+            )
+            archivo_json = st.file_uploader("Restaurar respaldo (.json):", type=["json"], key="ini_up_inv_json")
+            if archivo_json is not None and st.button("📥 Cargar inventario en sesión", use_container_width=True, key="ini_btn_imp_json"):
+                try:
+                    texto_up = archivo_json.getvalue().decode("utf-8")
+                    resumen_imp = importar_inventario_json(texto_up)
+                    total_imp = sum(resumen_imp.values())
+                    st.success(f"Inventario restaurado ({total_imp} objetos cargados).")
+                    st.rerun()
+                except Exception as exc_imp:
+                    st.error("No se pudo importar el archivo JSON: " + str(exc_imp))
 
 st.write("")
 
@@ -179,7 +206,7 @@ st.markdown(
         </p>
         <p style="margin-bottom: 0;">
             Es un entorno computacional interactivo diseñado para facilitar el análisis, la exploración cuantitativa y 
-            la resolución práctica de modelos matemáticos aplicados en <b>Cálculo, Álgebra Lineal, Geometría, Sistemas Dinámicos, Economía y Matemáticas Financieras.
+            la resolución práctica de modelos matemáticos aplicados en <b>Cálculo, Álgebra Lineal, Geometría, Sistemas Dinámicos, Economía, Matemáticas Financieras, Probabilidad y Cálculo Actuarial</b>.
         </p>
     </div>
     """,
@@ -223,7 +250,7 @@ st.write("")
 st.markdown(
     """
     <div class="footer-copy">
-        MATHESIS V0.3 • Facultad de Ciencias, UNAM • Desarrollado con Python, SymPy, NumPy, SciPy, Matplotlib y Streamlit
+        MATHESIS V1.0 • Facultad de Ciencias, UNAM • Desarrollado con Python, SymPy, NumPy, SciPy, Matplotlib y Streamlit
     </div>
     """,
     unsafe_allow_html=True,

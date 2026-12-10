@@ -126,10 +126,15 @@ def _cotas(atomos, v):
         elif P.degree() == 2:
             a, b, c = co
             s = _signo(a)
-            if s == -1 and v.is_nonnegative and sp.simplify(b) == 0:
-                # a v² + c ≤ 0 con a < 0 y v ≥ 0  ⇒  v ≥ √(c / (−a))   (corona: r² ≥ 1)
+            no_neg = bool(v.is_nonnegative) or any(sp.simplify(gg + v) == 0 for gg, _ in atomos)
+            if s == -1 and no_neg and sp.simplify(b) == 0:
+                # a v² + c ≤ 0 con a < 0 y v ≥ 0  ⇒  v ≥ √(c / (−a))   (corona r² ≥ 1 o cono z² ≥ r² con z ≥ 0)
                 cc = sp.simplify(c / (-a))
                 if cc.free_symbols:
+                    if getattr(cc, "is_nonnegative", False) is True:
+                        bajas.append((sp.simplify(sp.sqrt(cc)), len(por_atomo)))
+                        por_atomo.append(None)
+                        continue
                     raise _SinSolucion("No pude decidir el signo del radio de una corona.")
                 if _flt(cc) is not None and _flt(cc) > 0:
                     bajas.append((sp.sqrt(cc), len(por_atomo)))
@@ -311,6 +316,10 @@ def _pistas(atomos, vars_):
                 esfera = True
             elif set(inv) >= set(vars_[:2]):
                 circulo = True
+        elif len(vars_) == 3 and ks[vars_[0]] != 0 and sp.simplify(ks[vars_[0]] - ks[vars_[1]]) == 0 and not any(
+            P.coeff_monomial(a * b) != 0 for a, b in itertools.combinations(vars_, 2)
+        ):
+            circulo = True
     return "esfera" if esfera else ("circulo" if circulo else None)
 
 
@@ -322,11 +331,12 @@ def _sistema(nombre, vars_, centro=None):
         r, th = sp.symbols("r theta", real=True, nonnegative=True)
         nat = [(-r, False), (-th, False), (th - 2 * sp.pi, False)]
         return {vars_[0]: cx + r * sp.cos(th), vars_[1]: cy + r * sp.sin(th)}, r, [th, r], {th: sp.Interval(0, 2 * sp.pi)}, (r, th), r, nat
-    if nombre == "cilíndricas":
+    if nombre in ("cilíndricas", "cilíndricas_zr"):
         r, th = sp.symbols("r theta", real=True, nonnegative=True)
         z = vars_[2]
         nat = [(-r, False), (-th, False), (th - 2 * sp.pi, False)]
-        return {vars_[0]: cx + r * sp.cos(th), vars_[1]: cy + r * sp.sin(th)}, r, [th, r, z], {th: sp.Interval(0, 2 * sp.pi)}, (r, th, z), r, nat
+        orden_cil = [th, z, r] if nombre == "cilíndricas_zr" else [th, r, z]
+        return {vars_[0]: cx + r * sp.cos(th), vars_[1]: cy + r * sp.sin(th)}, r, orden_cil, {th: sp.Interval(0, 2 * sp.pi)}, (r, th, z), r, nat
     if nombre == "esféricas":
         rho, ph, th = sp.symbols("rho phi theta", real=True, nonnegative=True)
         cz = c.get(vars_[2], 0)
@@ -341,9 +351,6 @@ def _sistema(nombre, vars_, centro=None):
 # ==============================================================================
 class _Tiempo(Exception):
     pass
-
-
-_ESPECIALES = [True]          # ¿rechazar funciones especiales (erf, Ei…)? Se desactiva si todos los órdenes las producen
 
 
 def _con_limite(seg, fn, *a):
@@ -362,7 +369,7 @@ def _con_limite(seg, fn, *a):
         signal.signal(signal.SIGALRM, viejo)
 
 
-def _integrar(f, tramo, tope=12):
+def _integrar(f, tramo, tope=12, rechazar_especiales=True):
     """Integral iterada exacta de f sobre un tramo. Devuelve (valor, pasos). Lanza _SinSolucion si no hay forma cerrada."""
     expr, pasos = f, []
     for v, lo, hi in reversed(tramo):
@@ -372,7 +379,7 @@ def _integrar(f, tramo, tope=12):
             raise _SinSolucion("SymPy tardó demasiado integrando con este orden.") from None
         if nuevo.has(sp.Integral):
             raise _SinSolucion(f"No hay una primitiva sencilla al integrar respecto de {v} con este orden.")
-        if _ESPECIALES[0] and nuevo.has(sp.erf, sp.erfi, sp.erfc, sp.Ei, sp.Si, sp.Ci, sp.fresnels, sp.fresnelc, sp.polylog, sp.uppergamma, sp.lowergamma):
+        if rechazar_especiales and nuevo.has(sp.erf, sp.erfi, sp.erfc, sp.Ei, sp.Si, sp.Ci, sp.fresnels, sp.fresnelc, sp.polylog, sp.uppergamma, sp.lowergamma):
             raise _SinSolucion(f"Al integrar respecto de {v} aparece una función especial (erf, Ei…): con este orden no hay primitiva elemental.")
         nuevo = sp.simplify(nuevo)
         pasos.append((v, lo, hi, nuevo))
@@ -392,11 +399,6 @@ def _nquad(f, tramo, vars_):
     from scipy import integrate
     orden = [v for v, _, _ in tramo]                       # exterior → interior
     ff = sp.lambdify(list(reversed(orden)), f, "numpy")
-    def b_(k):
-        v, lo, hi = tramo[k]
-        fo, fh = sp.lambdify(orden[:k], lo, "numpy"), sp.lambdify(orden[:k], hi, "numpy")
-        # nquad pasa los argumentos de las variables ya fijadas en orden INVERSO (interior primero)
-        return lambda *args: (float(fo(*reversed(args))) if args else float(fo()), float(fh(*reversed(args))) if args else float(fh()))
     rangos = []
     for k in reversed(range(len(tramo))):
         v, lo, hi = tramo[k]
@@ -426,12 +428,13 @@ def _mc(f, cond, vars_, caja, N=400_000, seed=21):
     return float(v.mean() * vol), float(v.std() / math.sqrt(N) * vol)
 
 
-def _caja_region(cond, vars_, B=12.0):
+def _caja_region(cond, vars_, B=12.0, centro_pista=None):
     """Caja envolvente de la región (refinando por pasos: en regiones pequeñas hay pocos puntos al principio); None si no está acotada."""
     fc = sp.lambdify(vars_, cond, "numpy")
     rng = np.random.default_rng(5)
     n = len(vars_)
-    lo, hi = np.full(n, -B), np.full(n, B)
+    c_vec = np.array([float(_flt(centro_pista.get(v, 0)) or 0.0) for v in vars_]) if centro_pista else np.zeros(n)
+    lo, hi = c_vec - B, c_vec + B
     for paso in range(6):
         P = rng.uniform(lo, hi, size=(400_000, n))
         with np.errstate(all="ignore"):
@@ -442,7 +445,7 @@ def _caja_region(cond, vars_, B=12.0):
             break
         d = P[ok]
         nlo, nhi = d.min(axis=0), d.max(axis=0)
-        if paso == 0 and ((np.abs(nlo) > 0.97 * B).any() or (np.abs(nhi) > 0.97 * B).any()):
+        if paso == 0 and ((np.abs(nlo - c_vec) > 0.97 * B).any() or (np.abs(nhi - c_vec) > 0.97 * B).any()):
             return None
         ext = nhi - nlo
         lo, hi = nlo - 0.25 * ext - 1e-9, nhi + 0.25 * ext + 1e-9
@@ -472,7 +475,7 @@ def _validar(f, atomos, vars_, valor):
     """Contrasta el valor con Monte Carlo: SymPy a veces integra mal con raíces cuadradas; si no concuerda, el método se descarta."""
     try:
         cond = sp.And(*[(sp.Lt(g, 0) if est else sp.Le(g, 0)) for g, est in atomos])
-        caja = _caja_region(cond, vars_)
+        caja = _caja_region(cond, vars_, centro_pista=_centro(atomos, vars_))
         if caja is None:
             return
         mc, se = _mc(f, cond, vars_, caja, N=300_000)
@@ -485,12 +488,12 @@ def _validar(f, atomos, vars_, valor):
         return
 
 
-def _resolver_metodo(f, atomos, vars_, sistema=None, orden_ext=None, numerico=False):
+def _resolver_metodo(f, atomos, vars_, sistema=None, orden_ext=None, numerico=False, rechazar_especiales=True):
     fn, tramos, orden, simb = _plantear(f, atomos, vars_, sistema, orden_ext)
     total, detalle = 0, []
     for tr in tramos:
         try:
-            val, pasos = _integrar(fn, tr)
+            val, pasos = _integrar(fn, tr, rechazar_especiales=rechazar_especiales)
             detalle.append((tr, pasos, val, True))
             total += val
         except _SinSolucion as e:
@@ -510,12 +513,6 @@ def _resolver_metodo(f, atomos, vars_, sistema=None, orden_ext=None, numerico=Fa
     return {"f": fn, "tramos": tramos, "orden": orden, "valor": total, "detalle": detalle, "simbolos": simb, "sistema": sistema, **extra}
 
 
-def _forma_regla(atomos, vars_):
-    """Pistas: ¿hay desigualdades tipo círculo/esfera centrada en el origen?"""
-    x = sum(v ** 2 for v in vars_)
-    return any(sp.simplify(g - (x - sp.Symbol("c"))).free_symbols <= {sp.Symbol("c")} for g, _ in atomos) if atomos else False
-
-
 def _bloques_metodo(m, titulo, vars_):
     b = [H(titulo)]
     nombres = {"polares": "polares", "cilíndricas": "cilíndricas", "esféricas": "esféricas"}
@@ -523,8 +520,9 @@ def _bloques_metodo(m, titulo, vars_):
         sim = m["simbolos"]
         if m["sistema"] == "polares":
             b.append(T("Se usa $x=r\\cos\\theta,\\ y=r\\sin\\theta$ y el **jacobiano** $r$ (el elemento de área es $r\\,dr\\,d\\theta$)."))
-        elif m["sistema"] == "cilíndricas":
-            b.append(T("Se usa $x=r\\cos\\theta,\\ y=r\\sin\\theta,\\ z=z$ y el jacobiano $r$ (el elemento de volumen es $r\\,dz\\,dr\\,d\\theta$)."))
+        elif m["sistema"] in ("cilíndricas", "cilíndricas_zr"):
+            elem = r"r\,dr\,dz\,d\theta" if m["sistema"] == "cilíndricas_zr" else r"r\,dz\,dr\,d\theta"
+            b.append(T(f"Se usa $x=r\\cos\\theta,\\ y=r\\sin\\theta,\\ z=z$ y el jacobiano $r$ (el elemento de volumen es ${elem}$)."))
         else:
             b.append(T("Se usa $x=\\rho\\sin\\varphi\\cos\\theta,\\ y=\\rho\\sin\\varphi\\sin\\theta,\\ z=\\rho\\cos\\varphi$ y el jacobiano $\\rho^2\\sin\\varphi$ "
                        "(el elemento de volumen es $\\rho^2\\sin\\varphi\\,d\\rho\\,d\\varphi\\,d\\theta$)."))
@@ -558,7 +556,7 @@ def integral_region(IR, motor_extra=True):
         return res(b + [AV("La región es vacía: la integral vale 0.")], valor=sp.Integer(0))
     # --- métodos a probar: cartesianas (varios órdenes) y radiales (polares / cilíndricas / esféricas)
     pista = _pistas(atomos, vars_)
-    sistemas = ["polares"] if k == 2 else (["esféricas", "cilíndricas"] if pista == "esfera" else ["cilíndricas", "esféricas"])
+    sistemas = ["polares"] if k == 2 else (["esféricas", "cilíndricas", "cilíndricas_zr"] if pista == "esfera" else ["cilíndricas", "cilíndricas_zr", "esféricas"])
     todas = [list(p_) for p_ in itertools.permutations(vars_)]
     if IR.orden:
         pref = list(reversed(IR.orden))                        # dy dx  ⇒  x exterior, y interior
@@ -566,18 +564,18 @@ def integral_region(IR, motor_extra=True):
     else:
         ordenes = [o for o in todas if o[-1] == vars_[-1]] + [o for o in todas if o[-1] != vars_[-1]] if k == 3 else todas
     cart = [("Coordenadas cartesianas, orden " + " → ".join(_l(v) for v in o) + " (de afuera hacia adentro)", dict(orden_ext=o)) for o in ordenes]
-    radiales = [(f"Coordenadas {sis}", dict(sistema=sis)) for sis in sistemas]
+    etiq_sis = {"polares": "Coordenadas polares", "cilíndricas": "Coordenadas cilíndricas (dz dr dθ)", "cilíndricas_zr": "Coordenadas cilíndricas (dr dz dθ)", "esféricas": "Coordenadas esféricas"}
+    radiales = [(etiq_sis[sis], dict(sistema=sis)) for sis in sistemas]
     metodos = (radiales + cart) if (pista and not IR.orden) else (cart + radiales)
     t_ini = time.time()
     exitos, errores = [], []
     for rechazar_especiales, numerico in ((True, False), (False, False), (False, True)):   # 1.º exacto elemental; 2.º con funciones especiales; 3.º numérico
-        _ESPECIALES[0] = rechazar_especiales
         for titulo, kw in metodos:
             tope = 45 if not exitos else 20
             if time.time() - t_ini > tope:
                 break
             try:
-                m = _resolver_metodo(f, atomos, vars_, numerico=numerico, **kw)
+                m = _resolver_metodo(f, atomos, vars_, numerico=numerico, rechazar_especiales=rechazar_especiales, **kw)
                 m["titulo"] = titulo
                 exitos.append(m)
                 if len(exitos) >= 2:
@@ -588,7 +586,6 @@ def integral_region(IR, motor_extra=True):
                 errores.append((titulo, "tardó demasiado"))
         if exitos:
             break
-    _ESPECIALES[0] = True
     if not exitos:
         det = "; ".join(f"{t}: {e}" for t, e in errores[:3])
         raise ErrorCalculo("No pude plantear los límites de integración de esta región. " + det)
@@ -603,13 +600,11 @@ def integral_region(IR, motor_extra=True):
         b += _bloques_metodo(m2, m2["titulo"] + " (otra forma de plantearla)", vars_)
         dif = _flt(sp.N(m2["valor"] - principal["valor"], 12))
         b.append((OK if dif is not None and abs(dif) < 1e-7 else AV)("Coinciden con el método anterior ✓" if dif is not None and abs(dif) < 1e-7 else f"⚠️ Difieren en {dif}"))
-        if len(sp.srepr(m2["valor"])) < len(sp.srepr(principal["valor"])) and exitos:
-            pass
     b.append(OK("**Resultado:** $" + _l(valor) + ("" if valor.is_Integer or valor.free_symbols else r"\approx " + _l(sp.N(valor, 10))) + "$"))
     datos = {"valor": valor, "region": R, "vars": vars_}
     # --- verificación Monte Carlo
     try:
-        caja = _caja_region(R.cond, vars_)
+        caja = _caja_region(R.cond, vars_, centro_pista=_centro(atomos, vars_))
         if caja is None:
             b.append(IN("No hice la comprobación de Monte Carlo: la región parece no estar acotada en la ventana [−12, 12]."))
         else:
@@ -688,17 +683,18 @@ def integrar_region(f, region, vars_=None, sistemas=True):
     atomos = _atomos_de(region.cond)
     k = len(vars_)
     ultimo = None
-    for o in itertools.permutations(vars_):
-        try:
-            m = _resolver_metodo(f, atomos, vars_, orden_ext=list(o))
-            return sp.simplify(m["valor"]), m
-        except _SinSolucion as e:
-            ultimo = e
-    if sistemas:
-        for sis in (["polares"] if k == 2 else ["cilíndricas", "esféricas"]):
+    for rechazar_especiales, numerico in ((True, False), (False, False), (False, True)):
+        for o in itertools.permutations(vars_):
             try:
-                m = _resolver_metodo(f, atomos, vars_, sistema=sis)
+                m = _resolver_metodo(f, atomos, vars_, orden_ext=list(o), numerico=numerico, rechazar_especiales=rechazar_especiales)
                 return sp.simplify(m["valor"]), m
             except _SinSolucion as e:
                 ultimo = e
+        if sistemas:
+            for sis in (["polares"] if k == 2 else ["cilíndricas", "esféricas"]):
+                try:
+                    m = _resolver_metodo(f, atomos, vars_, sistema=sis, numerico=numerico, rechazar_especiales=rechazar_especiales)
+                    return sp.simplify(m["valor"]), m
+                except _SinSolucion as e:
+                    ultimo = e
     raise ErrorCalculo(str(ultimo) if ultimo else "No pude integrar.")

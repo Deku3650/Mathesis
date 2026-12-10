@@ -52,7 +52,10 @@ def texto_valor(v) -> str:
     try:
         s = sp.sstr(v)
     except Exception:  # noqa: BLE001
-        s = str(v)
+        try:
+            s = str(v)
+        except Exception:  # noqa: BLE001
+            s = "<entero grande>"
     return s.replace("**", "^").replace("oo", "∞")
 
 
@@ -75,13 +78,21 @@ ELIPSIS = object()      # marcador de «…» dentro de una lista que se está l
 # Puntos y vectores
 # ==============================================================================
 def _coords(it):
-    out = tuple(sp.sympify(c) for c in it)
-    if not out:
+    raw = list(it)
+    if not raw:
         raise ErrorEstructura("Hace falta al menos una coordenada.")
-    for c in out:
-        if not isinstance(c, sp.Expr):
+    out = []
+    for c in raw:
+        if not isinstance(c, (sp.Basic, int, float)):
             raise ErrorEstructura("Las coordenadas deben ser números o expresiones, no conjuntos ni condiciones.")
-    return out
+        try:
+            cs = sp.sympify(c)
+        except Exception:
+            raise ErrorEstructura("Las coordenadas deben ser números o expresiones, no conjuntos ni condiciones.") from None
+        if not isinstance(cs, sp.Expr):
+            raise ErrorEstructura("Las coordenadas deben ser números o expresiones, no conjuntos ni condiciones.")
+        out.append(cs)
+    return tuple(out)
 
 
 def _mismo_n(a, b, que="los objetos"):
@@ -477,6 +488,8 @@ class Bola:
     def __init__(self, centro, radio, cerrada=False, esfera=False):
         if not isinstance(centro, Punto):
             raise ErrorEstructura("El centro de una bola debe ser un punto (a, b, …).")
+        if isinstance(radio, (int, float)) and not isinstance(radio, bool):
+            radio = sp.nsimplify(radio)
         if not isinstance(radio, sp.Expr):
             raise ErrorEstructura("El radio de una bola debe ser un número.")
         self.centro, self.radio, self.cerrada, self.esfera = centro, radio, bool(cerrada), bool(esfera)
@@ -970,6 +983,8 @@ def complemento(A):
     if isinstance(A, sp.Set):
         return sp.Complement(sp.S.Reals, A)
     if isinstance(A, Espacio):
+        if isinstance(A.dim, int) and A.dim > 1:
+            return Region(variables_por_defecto(A.dim), sp.false, f"el conjunto vacío en ℝ^{A.dim}")
         return sp.S.EmptySet
     R = a_region(A)
     return Region(R.vars, sp.Not(R.cond), f"el complemento de {lectura_de(A)} (todo lo que no está en él)")
