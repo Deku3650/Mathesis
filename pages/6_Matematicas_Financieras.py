@@ -15,7 +15,7 @@ st.set_page_config(
 )
 
 from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
-from utils import gestionar_inventario_sidebar, inicializar_estado, mostrar_figura_segura  # noqa: E402
+from utils import gestionar_inventario_sidebar, inicializar_estado, mostrar_figura_segura, widget_exportar_reporte  # noqa: E402
 
 cargar_estilos_globales()
 inicializar_estado()
@@ -122,8 +122,8 @@ def _normalizar_inversion(datos: dict) -> dict:
     }
 
 
-def _dias_30_360_isda(d1: datetime.date, d2: datetime.date) -> int:
-    """Conteo de días bajo la convención estándar 30/360 (ISDA / US Bond Basis)."""
+def _dias_30_360_us(d1: datetime.date, d2: datetime.date) -> int:
+    """Conteo de días bajo la convención comercial 30/360 US (NASD / Bond Basis, con ajuste de fin de febrero)."""
     y1, m1, day1 = d1.year, d1.month, d1.day
     y2, m2, day2 = d2.year, d2.month, d2.day
 
@@ -142,6 +142,9 @@ def _dias_30_360_isda(d1: datetime.date, d2: datetime.date) -> int:
         day2 = 30
 
     return (y2 - y1) * 360 + (m2 - m1) * 30 + (day2 - day1)
+
+
+_dias_30_360_isda = _dias_30_360_us
 
 
 def _crear_grafica_amplia(w=10.5, h=4.3, titulo="", xlabel="Tiempo (Años)", ylabel="Monto"):
@@ -578,20 +581,20 @@ with tab_plazos:
             st.error("⛔ La Fecha Final debe ser posterior o igual a la Fecha Inicial.")
         else:
             dias_exactos = (f_fin - f_ini).days
-            dias_360 = _dias_30_360_isda(f_ini, f_fin)
+            dias_360 = _dias_30_360_us(f_ini, f_fin)
 
             st.divider()
             d1, d2, d3 = st.columns(3, gap="medium")
             d1.metric("Tiempo Exacto (Actual)", f"{dias_exactos:,} días")
-            d2.metric("Tiempo Comercial (30/360 ISDA)", f"{dias_360:,} días")
-            d3.metric("Años Equivalentes (Exacto/365 vs 30/360)", f"{dias_exactos / 365.0:.4f}  |  {dias_360 / 360.0:.4f}")
+            d2.metric("Tiempo Comercial (30/360 US NASD)", f"{dias_360:,} días")
+            d3.metric("Años Equivalentes (Actual/365 Fixed vs 30/360)", f"{dias_exactos / 365.0:.4f}  |  {dias_360 / 360.0:.4f}")
 
             st.markdown(
                 f"| Convención | Días Contabilizados | Base Anual | Fracción de Año (t) |\n"
                 f"|---|---|---|---|\n"
-                f"| **Exacto / Exacto (Actual/365)** | `{dias_exactos}` días reales | `365` días | `{dias_exactos / 365.0:.6f}` |\n"
-                f"| **Bancario / Comercial (Actual/360)** | `{dias_exactos}` días reales | `360` días | `{dias_exactos / 360.0:.6f}` |\n"
-                f"| **30 / 360 (ISDA Bond Basis)** | `{dias_360}` días comerciales | `360` días | `{dias_360 / 360.0:.6f}` |"
+                f"| **Actual / 365 Fixed ( Inglés )** | `{dias_exactos}` días reales | `365` días fijos | `{dias_exactos / 365.0:.6f}` |\n"
+                f"| **Bancario / Mercado de Dinero (Actual/360)** | `{dias_exactos}` días reales | `360` días | `{dias_exactos / 360.0:.6f}` |\n"
+                f"| **30 / 360 US (NASD Bond Basis)** | `{dias_360}` días comerciales | `360` días | `{dias_360 / 360.0:.6f}` |"
             )
 
 # ------------------------------------------------------------------------------
@@ -679,6 +682,11 @@ with tab_anualidades:
             m4.metric("Tasa Efectiva por Periodo", f"{i_an * 100:.4f}%")
 
             subheader_tarjeta("Tabla de Amortización de la Deuda (VP)")
+            if modalidad_an.startswith("Anticipada"):
+                st.caption(
+                    "ℹ️ **Modalidad Anticipada:** El pago $k$ se realiza al **inicio** del periodo $k$ (instante $t = k - 1$). "
+                    "Por ello, el pago 1 ocurre en $t = 0$ sin generar intereses y amortiza directamente el principal."
+                )
             filas_am = [{
                 "Periodo": 0,
                 "Pago Periódico": 0.0,
@@ -797,14 +805,31 @@ with tab_bonos:
     with t_bono:
         with st.container(border=True):
             header_tarjeta("Valuación de Bonos / Obligaciones, Duración de Macaulay y Convexidad")
+            f1, f2 = st.columns(2, gap="medium")
+            frec_bono_map = {
+                "Anual (m = 1 cupón/año)": 1,
+                "Semestral (m = 2 cupones/año)": 2,
+                "Trimestral (m = 4 cupones/año)": 4,
+                "Mensual (m = 12 cupones/año)": 12,
+            }
+            frec_bono_lbl = f1.selectbox("Frecuencia de pago de cupón (m):", list(frec_bono_map.keys()), index=0, key="bn_frec")
+            m_bono = frec_bono_map[frec_bono_lbl]
+            modo_tasa_bono = f2.radio(
+                "Las tasas cupón y YTM ingresadas son:",
+                ["Efectivas por periodo de cupón", "Nominales anuales capitalizables m veces"],
+                horizontal=True,
+                key="bn_modo_tasa",
+            )
+
             b1, b2, b3, b4 = st.columns(4, gap="medium")
             vn_bono = b1.number_input("Valor Nominal F:", min_value=10.0, value=1000.0, step=100.0, format="%.2f", key="bn_F")
-            tasa_cupon_pct = b2.number_input("Tasa Cupón por periodo r (%):", min_value=0.0, value=5.0, step=0.25, format="%.4f", key="bn_r")
-            ytm_pct = b3.number_input("Tasa de Rendimiento YTM por periodo y (%):", min_value=0.01, value=4.0, step=0.25, format="%.4f", key="bn_y")
-            n_cupones = int(b4.number_input("Cupones por pagar (n):", min_value=1, max_value=120, value=10, step=1, key="bn_n"))
+            tasa_cupon_pct = b2.number_input("Tasa Cupón (%):", min_value=0.0, value=5.0, step=0.25, format="%.4f", key="bn_r")
+            ytm_pct = b3.number_input("Tasa de Rendimiento YTM (%):", min_value=0.0, value=4.0, step=0.25, format="%.4f", key="bn_y")
+            n_cupones = int(b4.number_input("Cupones por pagar (n):", min_value=1, max_value=240, value=10, step=1, key="bn_n"))
 
-            cupon_C = vn_bono * (tasa_cupon_pct / 100.0)
-            y_b = ytm_pct / 100.0
+            r_per = (tasa_cupon_pct / 100.0 / m_bono) if modo_tasa_bono.startswith("Nominales") else (tasa_cupon_pct / 100.0)
+            y_b = (ytm_pct / 100.0 / m_bono) if modo_tasa_bono.startswith("Nominales") else (ytm_pct / 100.0)
+            cupon_C = vn_bono * r_per
 
             ts_b = np.arange(1, n_cupones + 1, dtype=float)
             flujos_b = np.full(n_cupones, cupon_C, dtype=float)
@@ -812,29 +837,38 @@ with tab_bonos:
             vp_flujos = flujos_b * ((1.0 + y_b) ** (-ts_b))
 
             precio_bono = float(np.sum(vp_flujos))
-            dur_macaulay = float(np.sum(ts_b * vp_flujos) / precio_bono)
-            dur_modificada = dur_macaulay / (1.0 + y_b)
-            convexidad = float(np.sum(ts_b * (ts_b + 1.0) * vp_flujos) / (precio_bono * ((1.0 + y_b) ** 2)))
+            dur_mac_per = float(np.sum(ts_b * vp_flujos) / precio_bono)
+            dur_mac_anios = dur_mac_per / m_bono
+            dur_mod_anios = dur_mac_anios / (1.0 + y_b)
+            convexidad_anios = float(np.sum(ts_b * (ts_b + 1.0) * vp_flujos) / (precio_bono * ((1.0 + y_b) ** 2) * (m_bono ** 2)))
 
             st.divider()
             m1, m2, m3, m4 = st.columns(4, gap="medium")
-            m1.metric("Precio del Bono (P)", _moneda(precio_bono))
-            m2.metric("Duración de Macaulay", f"{dur_macaulay:.4f} per.")
-            m3.metric("Duración Modificada (D*)", f"{dur_modificada:.4f}")
-            m4.metric("Convexidad", f"{convexidad:.4f}")
+            m1.metric("Precio Sucio / Presente (P)", _moneda(precio_bono))
+            m2.metric(
+                "Duración de Macaulay",
+                f"{dur_mac_anios:.4f} años",
+                delta=f"{dur_mac_per:.4f} per." if m_bono > 1 else None,
+                delta_color="off",
+            )
+            m3.metric("Duración Modificada (D* anual)", f"{dur_mod_anios:.4f} años")
+            m4.metric("Convexidad (anual²)", f"{convexidad_anios:.4f}")
 
-            ys_grid = np.linspace(max(0.002, y_b * 0.25), y_b * 2.5, 160)
+            y_tope = max(0.06 / m_bono, y_b * 2.5)
+            ys_grid = np.linspace(0.0, y_tope, 160)
             precios_grid = [
-                sum(flujos_b[k] * ((1.0 + y_g) ** (-(k + 1))) for k in range(n_cupones))
+                float(np.sum(flujos_b * ((1.0 + y_g) ** (-ts_b))))
                 for y_g in ys_grid
             ]
+            escala_x = (100.0 * m_bono) if modo_tasa_bono.startswith("Nominales") else 100.0
+            etiq_x = "YTM Nominal Anual (%)" if modo_tasa_bono.startswith("Nominales") else "Tasa de Rendimiento por Periodo YTM (%)"
             fig_b, ax_b = _crear_grafica_amplia(
                 titulo="Curva Precio vs. Rendimiento (P vs. YTM)",
-                xlabel="Tasa de Rendimiento por Periodo YTM (%)",
+                xlabel=etiq_x,
                 ylabel=f"Precio ({SIMB_PESO})",
             )
-            ax_b.plot(ys_grid * 100, precios_grid, color=AZUL, lw=2.5, label="Precio P(y)")
-            ax_b.plot([ytm_pct], [precio_bono], "o", color=ROJO, ms=8, label=f"Precio actual ({_moneda(precio_bono)})")
+            ax_b.plot(ys_grid * escala_x, precios_grid, color=AZUL, lw=2.5, label="Precio P(y)")
+            ax_b.plot([y_b * escala_x], [precio_bono], "o", color=ROJO, ms=8, label=f"Precio actual ({_moneda(precio_bono)})")
             ax_b.axhline(vn_bono, color=OSCURO, ls=":", lw=1.2, label=f"Valor Nominal ({_moneda(vn_bono)})")
             ax_b.legend(fontsize=9.5)
             mostrar_figura_segura(fig_b)
@@ -851,35 +885,89 @@ with tab_bonos:
                 tasa_k_pct = st.number_input("Tasa de descuento TREMA k (%):", min_value=0.0, value=12.0, step=0.5, format="%.2f", key="vpn_k")
 
             try:
-                cfs = [-float(inv_ini)] + [float(x.strip()) for x in flujos_str.split(",") if x.strip()]
-                k_d = tasa_k_pct / 100.0
-                vpn_val = sum(cf / ((1.0 + k_d) ** t) for t, cf in enumerate(cfs))
-                vp_ingresos = sum(cf / ((1.0 + k_d) ** t) for t, cf in enumerate(cfs) if t >= 1)
-                ir_val = (vp_ingresos / inv_ini) if inv_ini > 0 else 0.0
+                flujos_posteriores = [float(x.strip()) for x in flujos_str.split(",") if x.strip()]
+                if not flujos_posteriores:
+                    st.error("⛔ Ingrese al menos un flujo neto posterior CF₁.")
+                elif len(flujos_posteriores) > 200:
+                    st.error("⛔ Ingrese a lo sumo 200 periodos de flujo para el cálculo polinomial de la TIR.")
+                else:
+                    cfs = [-float(inv_ini)] + flujos_posteriores
+                    k_d = tasa_k_pct / 100.0
+                    vpn_val = sum(cf / ((1.0 + k_d) ** t) for t, cf in enumerate(cfs))
+                    vp_ingresos = sum(cf / ((1.0 + k_d) ** t) for t, cf in enumerate(cfs) if t >= 1)
+                    ir_str = f"{vp_ingresos / inv_ini:.4f}" if inv_ini > 0 else "N/A (CF₀ = 0)"
 
-                raices_poly = np.roots(cfs[::-1])
-                raices_reales = [r.real for r in raices_poly if abs(r.imag) < 1e-7 and r.real > 0]
-                tir_val = (1.0 / raices_reales[0] - 1.0) if raices_reales else None
+                    raices_poly = np.roots(cfs[::-1])
+                    tirs_brutas = sorted(
+                        1.0 / float(r.real) - 1.0
+                        for r in raices_poly
+                        if abs(r.imag) < 1e-7 and r.real > 1e-9
+                    )
+                    tirs_reales: list[float] = []
+                    for r_cand in tirs_brutas:
+                        if not tirs_reales or abs(r_cand - tirs_reales[-1]) > 1e-5:
+                            tirs_reales.append(r_cand)
 
-                st.divider()
-                p1, p2, p3 = st.columns(3, gap="medium")
-                p1.metric("Valor Presente Neto (VPN)", _moneda(vpn_val), delta="Viable (VPN > 0)" if vpn_val > 0 else "No Viable")
-                p2.metric("Tasa Interna de Retorno (TIR)", f"{tir_val * 100:.4f}%" if tir_val is not None else "N/D")
-                p3.metric("Índice de Rentabilidad (IR)", f"{ir_val:.4f}")
+                    tirs_no_neg = [r for r in tirs_reales if r >= -1e-6]
+                    tir_val = tirs_no_neg[0] if tirs_no_neg else (tirs_reales[0] if tirs_reales else None)
 
-                tasas_grid = np.linspace(0.0, 0.50, 180)
-                vpns_grid = [sum(cf / ((1.0 + r_g) ** t) for t, cf in enumerate(cfs)) for r_g in tasas_grid]
-                fig_v, ax_v = _crear_grafica_amplia(
-                    titulo="Perfil del Valor Presente Neto (VPN vs. Tasa de Descuento k)",
-                    xlabel="Tasa de Descuento k (%)",
-                    ylabel=f"VPN ({SIMB_PESO})",
-                )
-                ax_v.plot(tasas_grid * 100, vpns_grid, color=AZUL, lw=2.5, label="VPN(k)")
-                ax_v.axhline(0, color=OSCURO, lw=1.3, ls="--")
-                ax_v.plot([tasa_k_pct], [vpn_val], "o", color=VERDE if vpn_val >= 0 else ROJO, ms=8.5, label=f"TREMA ({tasa_k_pct:.2f}% → {_moneda(vpn_val)})")
-                if tir_val is not None and 0 <= tir_val <= 0.50:
-                    ax_v.plot([tir_val * 100], [0], "o", color=NARANJA, ms=8.5, label=f"TIR = {tir_val * 100:.2f}%")
-                ax_v.legend(fontsize=9.5)
-                mostrar_figura_segura(fig_v)
+                    st.divider()
+                    p1, p2, p3 = st.columns(3, gap="medium")
+                    p1.metric("Valor Presente Neto (VPN)", _moneda(vpn_val), delta="Viable (VPN > 0)" if vpn_val > 0 else ("Indiferente (VPN = 0)" if abs(vpn_val) < 1e-6 else "No Viable"))
+                    p2.metric(
+                        "Tasa Interna de Retorno (TIR)",
+                        ("Múltiples (" + f"{len(tirs_reales)})" if len(tirs_reales) > 1 else (f"{tir_val * 100:.4f}%" if tir_val is not None else "N/D")),
+                    )
+                    p3.metric("Índice de Rentabilidad (IR)", ir_str)
+
+                    if len(tirs_reales) > 1:
+                        lista_tirs = ", ".join(f"{r_i * 100:.2f}%" for r_i in tirs_reales)
+                        st.warning(
+                            f"⚠️ **Flujos no convencionales (múltiples cambios de signo):** Se detectaron **{len(tirs_reales)} TIR reales** "
+                            f"({lista_tirs}). El criterio estándar de la TIR es ambiguo en este proyecto; tome la decisión usando el **VPN** a la tasa TREMA."
+                        )
+
+                    tirs_graf = [r_i for r_i in tirs_reales if -0.5 <= r_i <= 5.0]
+                    tope_k = min(5.0, max([0.50, k_d * 1.35] + ([max(tirs_graf) * 1.2] if tirs_graf else [])))
+                    piso_k = min(0.0, min(tirs_graf) * 1.1) if any(r_i < 0 for r_i in tirs_graf) else 0.0
+                    tasas_grid = np.linspace(piso_k, tope_k, 220)
+                    vpns_grid = [sum(cf / ((1.0 + r_g) ** t) for t, cf in enumerate(cfs)) for r_g in tasas_grid]
+                    fig_v, ax_v = _crear_grafica_amplia(
+                        titulo="Perfil del Valor Presente Neto (VPN vs. Tasa de Descuento k)",
+                        xlabel="Tasa de Descuento k (%)",
+                        ylabel=f"VPN ({SIMB_PESO})",
+                    )
+                    ax_v.plot(tasas_grid * 100, vpns_grid, color=AZUL, lw=2.5, label="VPN(k)")
+                    ax_v.axhline(0, color=OSCURO, lw=1.3, ls="--")
+                    ax_v.plot([tasa_k_pct], [vpn_val], "o", color=VERDE if vpn_val >= 0 else ROJO, ms=8.5, label=f"TREMA ({tasa_k_pct:.2f}% → {_moneda(vpn_val)})")
+                    for idx_t, r_i in enumerate(tirs_graf):
+                        et_tir = f"TIR = {r_i * 100:.2f}%" if len(tirs_graf) == 1 else f"TIR {idx_t + 1} = {r_i * 100:.2f}%"
+                        ax_v.plot([r_i * 100], [0], "o", color=NARANJA, ms=8.5, label=et_tir)
+                    ax_v.legend(fontsize=9.5)
+                    mostrar_figura_segura(fig_v)
+
+                    widget_exportar_reporte(
+                        "Reporte de Valuación Financiera (Bonos, VPN y TIR) — MATHESIS",
+                        [
+                            (
+                                "Valuación de Bono y Medidas de Sensibilidad",
+                                [
+                                    f"- **Valor Nominal ($F$):** `{_moneda(vn_bono)}` · **Cupones restantes ($n$):** `{n_cupones}` ($m = {m_bono}$/año)",
+                                    f"- **Precio del Bono ($P$):** `{_moneda(precio_bono)}`",
+                                    f"- **Duración de Macaulay:** `{dur_mac_anios:.4f}` años · **Duración Modificada ($D^*$):** `{dur_mod_anios:.4f}` · **Convexidad:** `{convexidad_anios:.4f}`",
+                                ],
+                            ),
+                            (
+                                "Evaluación de Proyecto de Inversión",
+                                [
+                                    f"- **Flujos ($CF_0, \\dots, CF_n$):** `{cfs}` · **TREMA ($k$):** `{tasa_k_pct:.2f}%`",
+                                    f"- **Valor Presente Neto ($\\operatorname{{VPN}}$):** `{_moneda(vpn_val)}` · **Índice de Rentabilidad:** `{ir_str}`",
+                                    f"- **Raíces TIR reales detectadas:** `{[round(r * 100, 4) for r in tirs_reales]}` %",
+                                ],
+                            ),
+                        ],
+                        archivo_base="reporte_finanzas_mathesis",
+                        key_prefix="fin_rep",
+                    )
             except Exception as e:
                 st.error("Verifique el formato de los flujos de efectivo separados por comas: " + str(e))

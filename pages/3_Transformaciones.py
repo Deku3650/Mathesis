@@ -175,7 +175,11 @@ with tab_nucleo:
                     st.error(f"Ingrese exactamente {tl_data['dim_V']} expresiones válidas.")
                 else:
                     v_col = sp.Matrix(partes_v)
-                    img_v = sp.simplify(tl_data["matriz_asociada"] * v_col)
+                    B_dom_ev = tl_data.get("base_dominio", sp.eye(tl_data["dim_V"]))
+                    B_cod_ev = tl_data.get("base_codominio", sp.eye(tl_data["dim_W"]))
+                    A_can_ev = calcular_con_limite(lambda: sp.simplify(B_cod_ev * tl_data["matriz_asociada"] * B_dom_ev.inv()), timeout=6)
+                    img_v = sp.simplify(A_can_ev * v_col)
+                    st.caption("Evaluación en coordenadas canónicas:")
                     st.latex("T" + sp.latex(v_col) + " = " + sp.latex(img_v))
 
 with tab_bases:
@@ -208,10 +212,15 @@ with tab_bases:
                     Q_cod = parsear_base_matricial(str_b_cod, dim_w)
 
                     with st.spinner("Calculando cambio de base y bases duales…"):
-                        # Matriz en las nuevas bases: [T]_{beta'}^{gamma'} = Q^{-1} * A * P
+                        # Recuperar primero la matriz en bases canónicas si la T.L. se definió en bases no canónicas
+                        B_dom_orig = tl_b.get("base_dominio", sp.eye(dim_v))
+                        B_cod_orig = tl_b.get("base_codominio", sp.eye(dim_w))
+                        A_can_base = calcular_con_limite(lambda: sp.simplify(B_cod_orig * A_asoc * B_dom_orig.inv()), timeout=6)
+
+                        # Matriz en las nuevas bases: [T]_{beta'}^{gamma'} = Q^{-1} * A_can * P
                         Q_inv = calcular_con_limite(Q_cod.inv, timeout=6)
                         P_inv = calcular_con_limite(P_dom.inv, timeout=6)
-                        M_nueva = calcular_con_limite(lambda: sp.simplify(Q_inv * A_asoc * P_dom), timeout=6)
+                        M_nueva = calcular_con_limite(lambda: sp.simplify(Q_inv * A_can_base * P_dom), timeout=6)
 
                         # CORRECCIÓN CRÍTICA: La base dual ( matriz de transición dual ) es la TRANSPUESTA de la inversa: (P^{-1})^T y (Q^{-1})^T
                         P_dual = sp.simplify(P_inv.T)
@@ -280,24 +289,38 @@ with tab_geom:
                                 st.markdown("**Polinomio Característico $p(\\lambda) = \\det(A - \\lambda I)$:**")
                                 st.latex("p(\\lambda) = " + sp.latex(char_p.as_expr()))
 
-                                coeffs = char_p.all_coeffs()
-                                acc_mat = sp.zeros(n_endo, n_endo)
-                                grado_p = len(coeffs) - 1
-                                for idx_c, c_val in enumerate(coeffs):
-                                    pot_m = grado_p - idx_c
-                                    acc_mat += c_val * (A_g ** pot_m if pot_m > 0 else sp.eye(n_endo))
-                                acc_mat = sp.simplify(acc_mat)
+                                def _eval_ch():
+                                    coeffs = char_p.all_coeffs()
+                                    acc = sp.zeros(n_endo, n_endo)
+                                    grado_p = len(coeffs) - 1
+                                    pot_actual = sp.eye(n_endo)
+                                    pots = [pot_actual]
+                                    for _ in range(grado_p):
+                                        pot_actual = sp.simplify(pot_actual * A_g)
+                                        pots.append(pot_actual)
+                                    for idx_c, c_val in enumerate(coeffs):
+                                        acc += c_val * pots[grado_p - idx_c]
+                                    return sp.simplify(acc)
+
+                                acc_mat = calcular_con_limite(_eval_ch, timeout=8)
                                 st.markdown("**Evaluación matricial $p(A)$:**")
                                 imprimir_matriz_simbolica(acc_mat)
-                                st.success("✅ Se verifica el **Teorema de Cayley-Hamilton**: todo operador lineal anula su propio polinomio característico ($p(T) = 0$).")
+                                if acc_mat == sp.zeros(n_endo, n_endo):
+                                    st.success("✅ Se verifica el **Teorema de Cayley-Hamilton**: todo operador lineal anula su propio polinomio característico ($p(T) = 0$).")
+                                else:
+                                    st.info("ℹ️ El residuo simbólico requiere simplificación adicional o presenta redondeo numérico.")
                         except Exception as e:
                             st.error("Error al verificar Cayley-Hamilton: " + str(e))
 
                 with t_v2d:
-                    if n_endo != 2:
-                        st.info("El visualizador geométrico del cuadrado unitario está disponible para operadores en ℝ² (dimensión 2×2).")
+                    es_r2 = n_endo == 2 and r"\mathbb{R}^{2}" in tl_g.get("espacio_V", r"\mathbb{R}^{2}") and r"\mathbb{R}^{2}" in tl_g.get("espacio_W", r"\mathbb{R}^{2}")
+                    if not es_r2:
+                        st.info("El visualizador geométrico del cuadrado unitario está disponible exclusivamente para operadores $T: \\mathbb{R}^2 \\to \\mathbb{R}^2$.")
                     else:
-                        A_num_2d = evaluar_numerico(A_g)
+                        B_d2 = tl_g.get("base_dominio", sp.eye(2))
+                        B_c2 = tl_g.get("base_codominio", sp.eye(2))
+                        A_can_2d = sp.simplify(B_c2 * A_g * B_d2.inv())
+                        A_num_2d = evaluar_numerico(A_can_2d)
                         if A_num_2d is None:
                             st.warning("La matriz contiene variables simbólicas o complejos; asígnele valores numéricos reales para graficar su efecto 2D.")
                         else:

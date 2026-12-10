@@ -15,6 +15,7 @@ from utils import (  # noqa: E402
     calcular_con_limite,
     gestionar_inventario_sidebar,
     inicializar_estado,
+    latex_identificador,
     leer_expresion_st,
     mostrar_figura_segura,
 )
@@ -146,20 +147,28 @@ with tab_comb:
             n_comb = int(st.number_input("Total de elementos disponibles (n):", min_value=0, max_value=500, value=6, step=1, key="cb_n"))
             k_comb = int(st.number_input("Elementos a elegir / ordenar (k):", min_value=0, max_value=500, value=3, step=1, key="cb_k"))
 
+            def _fmt_big(val):
+                if val is None:
+                    return "Muy grande (> 170!)"
+                s_v = str(val)
+                if len(s_v) > 28:
+                    return f"≈ {float(sp.N(val, 6)):.4e} ({len(s_v)} dígitos)"
+                return f"{val:,}"
+
             perm_n = math.factorial(n_comb) if n_comb <= 170 else None
-            ord_nk = math.perm(n_comb, k_comb) if k_comb <= n_comb else 0
+            ord_nk = (math.perm(n_comb, k_comb) if n_comb <= 170 else None) if k_comb <= n_comb else 0
             comb_nk = math.comb(n_comb, k_comb) if k_comb <= n_comb else 0
-            ord_rep = n_comb ** k_comb
+            ord_rep = (n_comb ** k_comb) if (n_comb == 0 or k_comb == 0 or k_comb * math.log10(max(n_comb, 1)) <= 300) else None
             comb_rep = math.comb(n_comb + k_comb - 1, k_comb) if (n_comb > 0 or k_comb == 0) else 0
 
             st.markdown(
                 f"| Modelo de Conteo | Fórmula | ¿Importa el orden? | ¿Con repetición? | Resultado |\n"
                 f"|---|---|---|---|---|\n"
-                f"| **Permutaciones ($P_n$)** | $n!$ | Sí | No | `{f'{perm_n:,}' if perm_n is not None else 'Muy grande'}` |\n"
-                f"| **Ordenaciones ($O_n^k$)** | $\\frac{{n!}}{{(n-k)!}}$ | Sí | No | `{ord_nk:,}` |\n"
-                f"| **Ordenaciones con rep.** | $n^k$ | Sí | Sí | `{ord_rep:,}` |\n"
-                f"| **Combinaciones ($\\binom{{n}}{{k}}$)** | $\\frac{{n!}}{{k!(n-k)!}}$ | No | No | `{comb_nk:,}` |\n"
-                f"| **Combinaciones con rep.** | $\\binom{{n+k-1}}{{k}}$ | No | Sí | `{comb_rep:,}` |"
+                f"| **Permutaciones ($P_n$)** | $n!$ | Sí | No | `{_fmt_big(perm_n)}` |\n"
+                f"| **Ordenaciones ($O_n^k$)** | $\\frac{{n!}}{{(n-k)!}}$ | Sí | No | `{_fmt_big(ord_nk)}` |\n"
+                f"| **Ordenaciones con rep.** | $n^k$ | Sí | Sí | `{_fmt_big(ord_rep)}` |\n"
+                f"| **Combinaciones ($\\binom{{n}}{{k}}$)** | $\\frac{{n!}}{{k!(n-k)!}}$ | No | No | `{_fmt_big(comb_nk)}` |\n"
+                f"| **Combinaciones con rep.** | $\\binom{{n+k-1}}{{k}}$ | No | Sí | `{_fmt_big(comb_rep)}` |"
             )
 
     with c_cb2:
@@ -282,9 +291,9 @@ with tab_euclides:
                             "Paso": paso_idx,
                             "División Euclídea (D = d·q + r)": f"{r_prev} = {r_curr} · ({q}) + {r_next}",
                             "Cociente (q)": q,
-                            "Residuo (r)": r_next,
-                            "Coeficiente xᵢ": s_curr,
-                            "Coeficiente yᵢ": t_curr,
+                            "Residuo (r = a·xᵢ + b·yᵢ)": r_next,
+                            "Coeficiente xᵢ": s_next,
+                            "Coeficiente yᵢ": t_next,
                         })
                         r_prev, r_curr = r_curr, r_next
                         s_prev, s_curr = s_curr, s_next
@@ -381,9 +390,12 @@ with tab_complejos:
                     else:
                         obj = _leer_seguro(expr_c)
                         if obj is not None:
-                            st.session_state.mis_complejos[nombre_c] = sp.simplify(obj)
-                            st.success(f"Complejo '{nombre_c}' guardado en memoria.")
-                            st.rerun()
+                            if obj.free_symbols:
+                                st.error("⛔ Ingrese un número complejo numérico (use `i` para la unidad imaginaria, sin variables libres como `" + ", ".join(str(s) for s in obj.free_symbols) + "`).")
+                            else:
+                                st.session_state.mis_complejos[nombre_c] = sp.simplify(obj)
+                                st.success(f"Complejo '{nombre_c}' guardado en memoria.")
+                                st.rerun()
 
     with col_op:
         with st.container(border=True):
@@ -420,6 +432,7 @@ with tab_complejos:
 
                     if st.button("🧮 Ejecutar Cálculo", use_container_width=True):
                         z = st.session_state.mis_complejos[z_nom]
+                        z_ltx = latex_identificador(z_nom)
                         re_z, im_z = sp.re(z), sp.im(z)
                         mod_z = sp.simplify(sp.Abs(z))
                         arg_z = sp.simplify(sp.arg(z))
@@ -427,12 +440,12 @@ with tab_complejos:
                         if "Propiedades" in op_unaria:
                             conj_z = sp.conjugate(z)
                             st.latex(
-                                r"\text{Forma Binómica: } " + str(z_nom) + " = " + sp.latex(re_z)
-                                + " + (" + sp.latex(im_z) + r")i, \quad \overline{" + str(z_nom) + "} = " + sp.latex(conj_z)
+                                r"\text{Forma Binómica: } " + z_ltx + " = " + sp.latex(re_z)
+                                + " + (" + sp.latex(im_z) + r")i, \quad \overline{" + z_ltx + "} = " + sp.latex(conj_z)
                             )
                             st.latex(
-                                r"\text{Módulo } \lvert " + str(z_nom) + r"\rvert = " + sp.latex(mod_z)
-                                + r", \quad \arg(" + str(z_nom) + ") = " + sp.latex(arg_z) + r" \text{ rad}"
+                                r"\text{Módulo } \lvert " + z_ltx + r"\rvert = " + sp.latex(mod_z)
+                                + r", \quad \arg(" + z_ltx + ") = " + sp.latex(arg_z) + r" \text{ rad}"
                             )
                             st.latex(
                                 r"\text{Forma Polar / Euler: } " + sp.latex(mod_z) + r"\,e^{i(" + sp.latex(arg_z) + r")} = "
@@ -446,7 +459,7 @@ with tab_complejos:
                             else:
                                 inv_z = sp.expand_complex(1 / z)
                                 st.session_state.temp_res_comp = inv_z
-                                st.latex(str(z_nom) + "^{-1} = " + sp.latex(inv_z))
+                                st.latex(z_ltx + "^{-1} = " + sp.latex(inv_z))
                                 mostrar_figura_segura(_fig_argand([(z_nom, z, AZUL), (str(z_nom) + "⁻¹", inv_z, VERDE)]))
 
                         elif "Potencia" in op_unaria:
@@ -455,7 +468,7 @@ with tab_complejos:
                             else:
                                 pot_z = sp.expand_complex(z ** n_val)
                                 st.session_state.temp_res_comp = pot_z
-                                st.latex(str(z_nom) + "^{" + str(n_val) + "} = " + sp.latex(pot_z))
+                                st.latex(z_ltx + "^{" + str(n_val) + "} = " + sp.latex(pot_z))
                                 mostrar_figura_segura(_fig_argand([(z_nom, z, AZUL), (str(z_nom) + "^" + str(n_val), pot_z, VERDE)]))
 
                         elif "Raíces" in op_unaria:
@@ -495,7 +508,7 @@ with tab_complejos:
                             res_b = {"+": z1 + z2, "-": z1 - z2, "*": z1 * z2, "/": z1 / z2}[op_b]
                             res_b = sp.expand_complex(res_b)
                             st.session_state.temp_res_comp = res_b
-                            st.latex(str(z1_n) + " " + str(op_b) + " " + str(z2_n) + " = " + sp.latex(res_b))
+                            st.latex(latex_identificador(z1_n) + " " + str(op_b) + " " + latex_identificador(z2_n) + " = " + sp.latex(res_b))
                             mostrar_figura_segura(_fig_argand([(z1_n, z1, AZUL), (z2_n, z2, NARANJA), ("Resultado", res_b, VERDE)]))
 
                 if "temp_res_comp" in st.session_state:
@@ -541,8 +554,14 @@ with tab_polinomios:
 
                 if expr_p is not None:
                     expr_p = expr_p.subs({s: x_sym for s in expr_p.free_symbols if s.name == "x"})
+                    if expr_p.free_symbols - {x_sym}:
+                        st.error("El polinomio debe depender únicamente de la variable x.")
+                        st.stop()
+                    if sp.simplify(expr_p) == 0:
+                        st.info("El polinomio nulo $P(x) \\equiv 0$ tiene grado $-\\infty$: todo $x \\in \\mathbb{C}$ es raíz.")
+                        st.stop()
                     P = sp.Poly(sp.expand(expr_p), x_sym)
-                    grado = P.degree()
+                    grado = int(P.degree())
                     coefs = P.all_coeffs()
 
                     t_p_fac, t_p_ruf, t_p_desc = st.tabs([
@@ -556,17 +575,21 @@ with tab_polinomios:
                         with c1:
                             subheader_tarjeta("Forma Expandida y Factorizada")
                             st.latex("P(x) = " + sp.latex(P.as_expr()) + r" \quad (\text{Grado }" + str(grado) + ")")
-                            st.latex("P(x) = " + sp.latex(sp.factor(P.as_expr())))
+                            fac_p = calcular_con_limite(sp.factor, args=(P.as_expr(),), timeout=6)
+                            st.latex("P(x) = " + sp.latex(fac_p))
                         with c2:
                             subheader_tarjeta("Raíces del Polinomio (P(x) = 0)")
-                            raices_mult = calcular_con_limite(sp.roots, args=(P,), timeout=6)
-                            if raices_mult:
-                                for r_val, mult in raices_mult.items():
-                                    st.latex("x = " + sp.latex(r_val) + r" \quad (\text{multiplicidad }" + str(mult) + ")")
+                            if grado == 0:
+                                st.info("Polinomio constante no nulo: no tiene raíces.")
                             else:
-                                raices_num = P.nroots()
-                                for rn in raices_num:
-                                    st.latex(r"x \approx " + sp.latex(sp.N(rn, 5)))
+                                raices_mult = calcular_con_limite(sp.roots, args=(P,), timeout=6)
+                                if raices_mult:
+                                    for r_val, mult in raices_mult.items():
+                                        st.latex("x = " + sp.latex(r_val) + r" \quad (\text{multiplicidad }" + str(mult) + ")")
+                                else:
+                                    raices_num = calcular_con_limite(P.nroots, timeout=6)
+                                    for rn in raices_num:
+                                        st.latex(r"x \approx " + sp.latex(sp.N(rn, 5)))
 
                     with t_p_ruf:
                         c_val = sp.nsimplify(c_ruffini)
@@ -607,8 +630,8 @@ with tab_polinomios:
                                 f"| Teorema / Propiedad | Resultado |\n|---|---|\n"
                                 f"| **Regla de Descartes (Raíces Reales Positivas)** | {cambios_pos} cambio(s) de signo → puede tener `{pos_posibles}` raíz/raíces positivas |\n"
                                 f"| **Regla de Descartes (Raíces Reales Negativas)** | {cambios_neg} cambio(s) en $P(-x)$ → puede tener `{neg_posibles}` raíz/raíces negativas |\n"
-                                f"| **Cardano-Vieta: Suma de las {grado} raíces ($\\sum r_i$)** | `{-coefs[1] / coefs[0]}` ($-a_{{n-1}}/a_n$) |\n"
-                                f"| **Cardano-Vieta: Producto de las {grado} raíces ($\\prod r_i$)** | `{prod_raices}` ($(-1)^n a_0 / a_n$) |"
+                                f"| **Cardano-Vieta: Suma de las {grado} raíces ($\\sum r_i$)** | ${sp.latex(suma_raices)}$ ($-a_{{n-1}}/a_n$) |\n"
+                                f"| **Cardano-Vieta: Producto de las {grado} raíces ($\\prod r_i$)** | ${sp.latex(prod_raices)}$ ($(-1)^n a_0 / a_n$) |"
                             )
                         else:
                             st.info("La Regla de Descartes y Cardano-Vieta requieren un polinomio de grado ≥ 1 con coeficientes reales.")

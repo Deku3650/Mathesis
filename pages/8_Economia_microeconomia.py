@@ -15,16 +15,12 @@ st.set_page_config(
 )
 
 from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
-from utils import inicializar_estado, leer_expresion_st, mostrar_figura_segura  # noqa: E402
+from utils import calcular_con_limite, inicializar_estado, leer_expresion_st, mostrar_figura_segura, widget_exportar_reporte  # noqa: E402
 
 try:
-    from teclado_matematico import LAYOUTS, teclado_matematico
-    from interprete_latex import ErrorLatex, ErrorNoSoportado, latex_a_sympy, leer_en_espanol
+    from teclado_matematico import teclado_matematico
+    from interprete_latex import ErrorLatex, ErrorNoSoportado, latex_a_sympy
     _TIENE_TECLADO = True
-    if "economia" not in LAYOUTS and "calculo" in LAYOUTS:
-        LAYOUTS["economia"] = {
-            "tabs": [t for t in LAYOUTS["calculo"]["tabs"] if t.get("id") in ("123", "fx", "abc")]
-        }
 except Exception:
     _TIENE_TECLADO = False
 
@@ -44,6 +40,19 @@ SIMB_PESO = chr(36)
 
 def _moneda(val: float) -> str:
     return f"{SIMB_PESO}{val:,.2f}"
+
+
+def _slider_seguro(label: str, min_v: float, max_v: float, val_def: float, step: float, key: str) -> float:
+    """Renderiza un st.slider garantizando min_v < max_v y estado dentro de rango."""
+    lo = float(min_v)
+    hi = float(max(max_v, lo + step))
+    v0 = float(min(max(val_def, lo), hi))
+    if key in st.session_state:
+        try:
+            st.session_state[key] = float(min(max(float(st.session_state[key]), lo), hi))
+        except Exception:
+            st.session_state[key] = v0
+    return float(st.slider(label, min_value=lo, max_value=hi, value=v0, step=float(step), key=key))
 
 
 def _lienzo_econ(w=6.8, h=5.0, xlabel="Cantidad (Q)", ylabel="Precio (P)", titulo=""):
@@ -117,14 +126,16 @@ with tab_mercado:
             )
 
             valor_pol = 0.0
-            if politica.startswith("Impuesto"):
-                valor_pol = st.slider("Monto del impuesto unitario (t):", min_value=0.0, max_value=float(max(a_dem - c_of, 10.0)), value=15.0, step=1.0, key="m_t")
-            elif politica.startswith("Subsidio"):
-                valor_pol = st.slider("Monto del subsidio unitario (s):", min_value=0.0, max_value=50.0, value=15.0, step=1.0, key="m_s")
-            elif politica.startswith("Precio Máximo"):
-                valor_pol = st.slider("Precio Máximo legal (P_max):", min_value=float(c_of), max_value=float(a_dem), value=50.0, step=1.0, key="m_pmax")
-            elif politica.startswith("Precio Mínimo"):
-                valor_pol = st.slider("Precio Mínimo legal (P_min):", min_value=float(c_of), max_value=float(a_dem), value=80.0, step=1.0, key="m_pmin")
+            if a_dem > c_of:
+                brecha_ac = float(a_dem - c_of)
+                if politica.startswith("Impuesto"):
+                    valor_pol = _slider_seguro("Monto del impuesto unitario (t):", 0.0, max(brecha_ac, 10.0), 15.0, 1.0, "m_t")
+                elif politica.startswith("Subsidio"):
+                    valor_pol = _slider_seguro("Monto del subsidio unitario (s):", 0.0, max(brecha_ac, 50.0), 15.0, 1.0, "m_s")
+                elif politica.startswith("Precio Máximo"):
+                    valor_pol = _slider_seguro("Precio Máximo legal (P_max):", float(c_of), float(a_dem), 0.5 * (a_dem + c_of) * 0.75, 1.0, "m_pmax")
+                elif politica.startswith("Precio Mínimo"):
+                    valor_pol = _slider_seguro("Precio Mínimo legal (P_min):", float(c_of), float(a_dem), 0.5 * (a_dem + c_of) * 1.15, 1.0, "m_pmin")
 
     if a_dem <= c_of:
         st.error("⛔ La disponibilidad máxima a pagar (a) debe ser mayor que el precio mínimo de oferta (c) para que exista intercambio positivo.")
@@ -151,22 +162,39 @@ with tab_mercado:
 
         if politica.startswith("Impuesto"):
             q_int = max(0.0, (a_dem - c_of - valor_pol) / (b_dem + d_of))
-            p_cons = a_dem - b_dem * q_int
-            p_prod = c_of + d_of * q_int
-            recaudacion = valor_pol * q_int
-            pie_dwl = 0.5 * valor_pol * (q_eq - q_int)
-            carga_c = ((p_cons - p_eq) / valor_pol * 100.0) if valor_pol > 0 else 0.0
-            carga_p = 100.0 - carga_c if valor_pol > 0 else 0.0
-            nota_pol = (
-                f"**Incidencia Fiscal:** El consumidor absorbe el **{carga_c:.1f}%** del impuesto "
-                f"($P_c = {_moneda(p_cons)}$) y el productor absorbe el **{carga_p:.1f}%** ($P_v = {_moneda(p_prod)}$)."
-            )
+            if q_int <= 0.0:
+                p_cons = a_dem
+                p_prod = c_of
+                recaudacion = 0.0
+                pie_dwl = w_libre
+                nota_pol = "⛔ **Impuesto Prohibitivo:** El impuesto elimina por completo el intercambio ($Q_{int} = 0$)."
+            else:
+                p_cons = a_dem - b_dem * q_int
+                p_prod = c_of + d_of * q_int
+                recaudacion = valor_pol * q_int
+                pie_dwl = 0.5 * valor_pol * (q_eq - q_int)
+                carga_c = ((p_cons - p_eq) / valor_pol * 100.0) if valor_pol > 0 else 0.0
+                carga_p = 100.0 - carga_c if valor_pol > 0 else 0.0
+                nota_pol = (
+                    f"**Incidencia Fiscal:** El consumidor absorbe el **{carga_c:.1f}%** del impuesto "
+                    f"($P_c = {_moneda(p_cons)}$) y el productor absorbe el **{carga_p:.1f}%** ($P_v = {_moneda(p_prod)}$). "
+                    f"Recaudación: `{_moneda(recaudacion)}`."
+                )
         elif politica.startswith("Subsidio"):
-            q_int = (a_dem - c_of + valor_pol) / (b_dem + d_of)
-            p_cons = max(0.0, a_dem - b_dem * q_int)
-            p_prod = c_of + d_of * q_int
-            recaudacion = -valor_pol * q_int
-            pie_dwl = 0.5 * valor_pol * (q_int - q_eq)
+            q_cand = (a_dem - c_of + valor_pol) / (b_dem + d_of)
+            if a_dem - b_dem * q_cand >= 0.0:
+                q_int = q_cand
+                p_cons = a_dem - b_dem * q_int
+                p_prod = c_of + d_of * q_int
+                sub_ef = valor_pol
+            else:
+                # Tope cuando el precio al consumidor toca 0 (demanda máxima Q = a/b)
+                q_int = min(a_dem / b_dem, max(0.0, (valor_pol - c_of) / d_of))
+                p_cons = max(0.0, a_dem - b_dem * q_int)
+                p_prod = c_of + d_of * q_int
+                sub_ef = p_prod - p_cons
+            recaudacion = -sub_ef * q_int
+            pie_dwl = 0.5 * ((c_of + d_of * q_int) - (a_dem - b_dem * q_int)) * max(0.0, q_int - q_eq)
             nota_pol = f"**Costo Fiscal del Subsidio:** `{_moneda(abs(recaudacion))}` · Sobreproducción: `{q_int - q_eq:.2f}` unidades."
         elif politica.startswith("Precio Máximo"):
             if valor_pol < p_eq:
@@ -175,10 +203,10 @@ with tab_mercado:
                 p_prod = valor_pol
                 p_cons_reserva = a_dem - b_dem * q_int
                 p_cons = valor_pol
-                pie_dwl = 0.5 * (p_cons_reserva - p_prod) * (q_eq - q_int)
-                nota_pol = f"**Precio Máximo Vinculante:** Genera una **escasez (exceso de demanda)** de `{q_dem_tope - q_int:.2f}` unidades."
+                pie_dwl = 0.5 * ((p_cons_reserva - (c_of + d_of * q_int))) * (q_eq - q_int)
+                nota_pol = f"**Precio Máximo Vinculante:** Genera una **escasez (exceso de demanda)** de `{q_dem_tope - q_int:.2f}` unidades (bajo racionamiento eficiente)."
             else:
-                nota_pol = "El precio máximo es superior al equilibrio competitivo: **no es vinculante**."
+                nota_pol = "El precio máximo es superior o igual al equilibrio competitivo: **no es vinculante**."
         elif politica.startswith("Precio Mínimo"):
             if valor_pol > p_eq:
                 q_int = max(0.0, (a_dem - valor_pol) / b_dem)
@@ -186,13 +214,14 @@ with tab_mercado:
                 p_cons = valor_pol
                 p_prod_costo = c_of + d_of * q_int
                 p_prod = valor_pol
-                pie_dwl = 0.5 * (p_cons - p_prod_costo) * (q_eq - q_int)
-                nota_pol = f"**Precio Mínimo Vinculante:** Genera un **excedente de oferta** de `{q_of_min - q_int:.2f}` unidades."
+                pie_dwl = 0.5 * ((a_dem - b_dem * q_int) - p_prod_costo) * (q_eq - q_int)
+                nota_pol = f"**Precio Mínimo Vinculante:** Genera un **excedente de oferta** de `{q_of_min - q_int:.2f}` unidades (sin compra estatal del excedente)."
             else:
-                nota_pol = "El precio mínimo es inferior al equilibrio competitivo: **no es vinculante**."
+                nota_pol = "El precio mínimo es inferior o igual al equilibrio competitivo: **no es vinculante**."
 
-        ec_int = 0.5 * (a_dem - (a_dem - b_dem * q_int)) * q_int if not politica.startswith("Precio Máximo") else (0.5 * (a_dem + (a_dem - b_dem * q_int) - 2 * p_cons) * q_int)
-        ep_int = 0.5 * ((c_of + d_of * q_int) - c_of) * q_int if not politica.startswith("Precio Mínimo") else (0.5 * (2 * p_prod - c_of - (c_of + d_of * q_int)) * q_int)
+        # Excedentes exactos mediante áreas trapezoidales/triangulares en [0, q_int]
+        ec_int = 0.5 * ((a_dem - p_cons) + (a_dem - b_dem * q_int - p_cons)) * q_int if q_int > 0 else 0.0
+        ep_int = 0.5 * ((p_prod - c_of) + (p_prod - (c_of + d_of * q_int))) * q_int if q_int > 0 else 0.0
 
         with col_m2:
             with st.container(border=True):
@@ -206,24 +235,25 @@ with tab_mercado:
                 ax.plot(qs, p_dem_vec, color=AZUL, lw=2.5, label=f"Demanda: P = {a_dem:g} − {b_dem:g}Q")
                 ax.plot(qs, p_of_vec, color=NARANJA, lw=2.5, label=f"Oferta: P = {c_of:g} + {d_of:g}Q")
 
-                # Sombrear Excedente del Consumidor y del Productor hasta q_int
-                qs_sub = np.linspace(0, min(q_int, q_eq), 120)
-                ax.fill_between(
-                    qs_sub,
-                    p_cons if politica != "Precio Máximo (Control de precios / Tope)" else valor_pol,
-                    a_dem - b_dem * qs_sub,
-                    color=AZUL,
-                    alpha=0.18,
-                    label=f"Excedente Consumidor ({_moneda(ec_int)})",
-                )
-                ax.fill_between(
-                    qs_sub,
-                    c_of + d_of * qs_sub,
-                    p_prod if politica != "Precio Mínimo (Precio de garantía)" else valor_pol,
-                    color=VERDE,
-                    alpha=0.18,
-                    label=f"Excedente Productor ({_moneda(ep_int)})",
-                )
+                # Sombrear Excedente del Consumidor y del Productor en [0, q_int]
+                if q_int > 1e-6:
+                    qs_sub = np.linspace(0, q_int, 140)
+                    ax.fill_between(
+                        qs_sub,
+                        p_cons,
+                        a_dem - b_dem * qs_sub,
+                        color=AZUL,
+                        alpha=0.18,
+                        label=f"Excedente Consumidor ({_moneda(ec_int)})",
+                    )
+                    ax.fill_between(
+                        qs_sub,
+                        c_of + d_of * qs_sub,
+                        p_prod,
+                        color=VERDE,
+                        alpha=0.18,
+                        label=f"Excedente Productor ({_moneda(ep_int)})",
+                    )
 
                 # Sombrear Pérdida Irrecuperable de Eficiencia (Peso Muerto)
                 if abs(q_int - q_eq) > 1e-5:
@@ -369,9 +399,15 @@ with tab_consumidor:
         k3.metric("Efecto Ingreso (Δx₁ᴹ)", f"{efecto_ingreso:+.3f}")
         k4.metric("Efecto Total (Δx₁ = Δx₁ˢ + Δx₁ᴹ)", f"{efecto_total:+.3f}")
 
+        if tipo_util.startswith("1."):
+            cond_opt_ltx = r"\text{Condición de Tangencia: } \operatorname{RMS}_{1,2} = \frac{\partial U / \partial x_1}{\partial U / \partial x_2} = \frac{p_1}{p_2}"
+        elif tipo_util.startswith("2."):
+            cond_opt_ltx = r"\text{Regla de Esquina (Sustitutos): comparar } \frac{\alpha}{p_1} \text{ frente a } \frac{\beta}{p_2}"
+        else:
+            cond_opt_ltx = r"\text{Condición de Vértice (Leontief): } \alpha x_1^* = \beta x_2^* \quad (\text{no diferenciable en el codo})"
         st.latex(
-            r"\text{Condición de Tangencia: } \operatorname{RMS}_{1,2} = \frac{\partial U / \partial x_1}{\partial U / \partial x_2} = \frac{p_1}{p_2}, "
-            r"\qquad \underbrace{\Delta x_1}_{\text{Efecto Total}} = \underbrace{\Delta x_1^S}_{\text{Efecto Sustitución}} + \underbrace{\Delta x_1^M}_{\text{Efecto Ingreso}}"
+            cond_opt_ltx
+            + r", \qquad \underbrace{\Delta x_1}_{\text{Efecto Total}} = \underbrace{\Delta x_1^S}_{\text{Efecto Sustitución}} + \underbrace{\Delta x_1^M}_{\text{Efecto Ingreso}}"
         )
 
 
@@ -406,7 +442,7 @@ with tab_productor:
             K_opt = razon_KL * L_opt
             costo_min = w_sal * L_opt + r_cap * K_opt
 
-            st.info(f"**Diagnóstico Tecnológico ($\alpha + \beta = {grado_hom:.2f}$):** {rend_escala}")
+            st.info(f"**Diagnóstico Tecnológico ($\\alpha + \\beta = {grado_hom:.2f}$):** {rend_escala}")
             st.markdown(
                 f"| Métrica de Eficiencia Productiva | Valor Óptimo |\n|---|---|\n"
                 f"| **Demanda Condicionada de Trabajo ($L^*$)** | `{L_opt:.4f}` unidades |\n"
@@ -482,6 +518,8 @@ with tab_costos:
                         raw_ct = latex_a_sympy(lat_ct)
                         if isinstance(raw_ct, sp.Expr):
                             CT_expr = raw_ct.subs({s: q_sym for s in raw_ct.free_symbols if s.name in ("x", "q", "Q")})
+                        else:
+                            st.error("Ingrese una expresión algebraica para CT(Q), no una ecuación o relación.")
                     except (ErrorLatex, ErrorNoSoportado) as e:
                         st.error("Error en CT(Q): " + str(e))
             else:
@@ -491,87 +529,137 @@ with tab_costos:
                     CT_expr = raw_ct.subs({s: q_sym for s in raw_ct.free_symbols if s.name in ("x", "q", "Q")})
 
         if CT_expr is not None:
-            CF_sim = sp.simplify(CT_expr.subs(q_sym, 0))
-            CV_sim = sp.simplify(CT_expr - CF_sim)
-            CMg_sim = sp.simplify(sp.diff(CT_expr, q_sym))
-            CFMe_sim = sp.simplify(CF_sim / q_sym)
-            CVMe_sim = sp.simplify(CV_sim / q_sym)
-            CTMe_sim = sp.simplify(CT_expr / q_sym)
-
-            st.latex(
-                "CT(Q) = " + sp.latex(CT_expr)
-                + r", \quad CMg(Q) = " + sp.latex(CMg_sim)
-                + r", \quad CTMe(Q) = " + sp.latex(CTMe_sim)
-                + r", \quad CVMe(Q) = " + sp.latex(CVMe_sim)
-            )
-
-            # Evaluación vectorial numérica (integrando cfme_vector)
-            q_vector = np.linspace(0.5, 22.0, 250)
-            f_ct = sp.lambdify(q_sym, CT_expr, "numpy")
-            f_cv = sp.lambdify(q_sym, CV_sim, "numpy")
-            f_cmg = sp.lambdify(q_sym, CMg_sim, "numpy")
-
-            cf_num = float(sp.N(CF_sim))
-            ct_vector = np.broadcast_to(np.asarray(f_ct(q_vector), dtype=float), q_vector.shape)
-            cv_vector = np.broadcast_to(np.asarray(f_cv(q_vector), dtype=float), q_vector.shape)
-            cmg_vector = np.broadcast_to(np.asarray(f_cmg(q_vector), dtype=float), q_vector.shape)
-
-            cfme_vector = cf_num / q_vector
-            cvme_vector = cv_vector / q_vector
-            ctme_vector = ct_vector / q_vector
-
-            idx_cierre = int(np.argmin(cvme_vector))
-            q_cierre, p_cierre = float(q_vector[idx_cierre]), float(cvme_vector[idx_cierre])
-
-            idx_eq_emp = int(np.argmin(ctme_vector))
-            q_eq_emp, p_eq_emp = float(q_vector[idx_eq_emp]), float(ctme_vector[idx_eq_emp])
-
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Costo Fijo Total (CF)", _moneda(cf_num))
-            m2.metric("Punto de Cierre (Mín CVMe)", f"Q = {q_cierre:.2f}  ·  P_cierre = {_moneda(p_cierre)}")
-            m3.metric("Punto de Nivelación / Equilibrio (Mín CTMe)", f"Q = {q_eq_emp:.2f}  ·  P_eq = {_moneda(p_eq_emp)}")
-
-            if p_merc < p_cierre:
-                st.error(f"⛔ **Decisión a Corto Plazo ($P = {_moneda(p_merc)} < P_{{\\text{{cierre}}}}$):** La empresa **DEBE CERRAR** temporalmente ($Q^* = 0$) porque el precio no cubre ni siquiera los costos variables medios.")
-            elif p_merc < p_eq_emp:
-                st.warning(f"⚠️ **Decisión a Corto Plazo ($P_{{\\text{{cierre}}}} \\le P = {_moneda(p_merc)} < P_{{\\text{{eq}}}}$):** La empresa **PRODUCE CON PÉRDIDAS** porque cubre sus costos variables y amortiza parte de los costos fijos.")
+            simbolos_extra = CT_expr.free_symbols - {q_sym}
+            if simbolos_extra:
+                st.error("⛔ CT(Q) solo debe depender de la cantidad Q (o x). Variables adicionales detectadas: " + ", ".join(sorted(str(s) for s in simbolos_extra)))
             else:
-                st.success(f"✅ **Decisión a Corto Plazo ($P = {_moneda(p_merc)} \\ge P_{{\\text{{eq}}}}$):** La empresa **OPERA CON BENEFICIOS ECONÓMICOS EXTRAORDINARIOS**.")
+                try:
+                    cf_raw = calcular_con_limite(sp.limit, args=(CT_expr, q_sym, 0, "+"), timeout=6)
+                    if not getattr(cf_raw, "is_finite", False) or cf_raw.has(sp.I):
+                        raise ValueError("El costo fijo límite cuando Q → 0⁺ debe ser un número real finito.")
+                    CF_sim = calcular_con_limite(sp.simplify, args=(cf_raw,), timeout=6)
+                    CV_sim = calcular_con_limite(sp.simplify, args=(CT_expr - CF_sim,), timeout=6)
+                    CMg_sim = calcular_con_limite(sp.simplify, args=(sp.diff(CT_expr, q_sym),), timeout=6)
+                    CFMe_sim = calcular_con_limite(sp.simplify, args=(CF_sim / q_sym,), timeout=6)
+                    CVMe_sim = calcular_con_limite(sp.simplify, args=(CV_sim / q_sym,), timeout=6)
+                    CTMe_sim = calcular_con_limite(sp.simplify, args=(CT_expr / q_sym,), timeout=6)
 
-            cg1, cg2 = st.columns([1.3, 1])
-            with cg1:
-                fig_c, ax_c = _lienzo_econ(xlabel="Producción (Q)", ylabel="Costo Unitario / Marginal ($)", titulo="Curvas de Costos Medios y Marginal (CFMe, CVMe, CTMe, CMg)")
-                ax_c.plot(q_vector, cmg_vector, color=ROJO, lw=2.5, label="Costo Marginal (CMg)")
-                ax_c.plot(q_vector, ctme_vector, color=AZUL, lw=2.3, label="Costo Total Medio (CTMe)")
-                ax_c.plot(q_vector, cvme_vector, color=VERDE, lw=2.1, ls="--", label="Costo Variable Medio (CVMe)")
-                ax_c.plot(q_vector, cfme_vector, color=MORADO, lw=1.8, ls=":", label="Costo Fijo Medio (CFMe = CF/Q)")
-                ax_c.axhline(p_merc, color=NARANJA, lw=1.6, ls="-.", label=f"Precio Mercado P = {_moneda(p_merc)}")
-                ax_c.plot([q_cierre], [p_cierre], "o", color=VERDE, ms=8, zorder=7)
-                ax_c.plot([q_eq_emp], [p_eq_emp], "o", color=AZUL, ms=8, zorder=7)
-                ax_c.set_ylim(0, max(p_eq_emp * 2.2, p_merc * 1.4))
-                ax_c.legend(loc="upper right", fontsize=8.0, framealpha=0.94)
-                mostrar_figura_segura(fig_c)
+                    st.latex(
+                        "CT(Q) = " + sp.latex(CT_expr)
+                        + r", \quad CMg(Q) = " + sp.latex(CMg_sim)
+                        + r", \quad CTMe(Q) = " + sp.latex(CTMe_sim)
+                        + r", \quad CVMe(Q) = " + sp.latex(CVMe_sim)
+                    )
 
-            with cg2:
-                q_tabla = np.arange(1, 21, 1, dtype=float)
-                df_costos = pd.DataFrame({
-                    "Q": q_tabla.astype(int),
-                    "CFMe": cf_num / q_tabla,
-                    "CVMe": np.asarray(f_cv(q_tabla), dtype=float) / q_tabla,
-                    "CTMe": np.asarray(f_ct(q_tabla), dtype=float) / q_tabla,
-                    "CMg": np.asarray(f_cmg(q_tabla), dtype=float),
-                })
-                st.dataframe(
-                    df_costos.style.format({
-                        "CFMe": f"{SIMB_PESO}{{:,.2f}}",
-                        "CVMe": f"{SIMB_PESO}{{:,.2f}}",
-                        "CTMe": f"{SIMB_PESO}{{:,.2f}}",
-                        "CMg": f"{SIMB_PESO}{{:,.2f}}",
-                    }),
-                    use_container_width=True,
-                    height=390,
-                    hide_index=True,
-                )
+                    f_ct = sp.lambdify(q_sym, CT_expr, "numpy")
+                    f_cv = sp.lambdify(q_sym, CV_sim, "numpy")
+                    f_cmg = sp.lambdify(q_sym, CMg_sim, "numpy")
+                    cf_num = float(sp.N(CF_sim))
+
+                    def _eval_escalar(fn, q_val: float) -> float:
+                        with np.errstate(all="ignore"):
+                            val = float(np.asarray(fn(q_val), dtype=float))
+                        return val if math.isfinite(val) else float("inf")
+
+                    def _minimizar_acotado(fn_obj, a_lo: float, b_hi: float, n_iter: int = 50) -> tuple[float, float]:
+                        """Búsqueda de sección áurea libre de dependencias externas (precisión ~1e-10)."""
+                        phi = 0.5 * (math.sqrt(5.0) - 1.0)
+                        a, b = float(a_lo), float(b_hi)
+                        c = b - phi * (b - a)
+                        d = a + phi * (b - a)
+                        fc, fd = fn_obj(c), fn_obj(d)
+                        for _ in range(n_iter):
+                            if fc <= fd:
+                                b, d, fd = d, c, fc
+                                c = b - phi * (b - a)
+                                fc = fn_obj(c)
+                            else:
+                                a, c, fc = c, d, fd
+                                d = a + phi * (b - a)
+                                fd = fn_obj(d)
+                        x_min = 0.5 * (a + b)
+                        return x_min, fn_obj(x_min)
+
+                    # Búsqueda continua de mínimos de CVMe y CTMe en (0, Q_max]
+                    q_scan = np.geomspace(1e-3, 500.0, 600)
+                    with np.errstate(all="ignore"):
+                        cvme_scan = np.broadcast_to(np.asarray(f_cv(q_scan), dtype=float), q_scan.shape) / q_scan
+                        ctme_scan = np.broadcast_to(np.asarray(f_ct(q_scan), dtype=float), q_scan.shape) / q_scan
+
+                    i_cv = int(np.nanargmin(np.where(np.isfinite(cvme_scan), cvme_scan, np.inf)))
+                    lo_cv = max(1e-5, float(q_scan[max(0, i_cv - 2)]))
+                    hi_cv = float(q_scan[min(len(q_scan) - 1, i_cv + 2)])
+                    x_cv, f_cv_min = _minimizar_acotado(lambda q: _eval_escalar(f_cv, q) / q, lo_cv, hi_cv)
+                    q_cierre = 0.0 if x_cv <= 1e-3 else float(x_cv)
+                    p_cierre = float(_eval_escalar(f_cmg, 1e-6)) if q_cierre == 0.0 else float(f_cv_min)
+
+                    i_ct = int(np.nanargmin(np.where(np.isfinite(ctme_scan), ctme_scan, np.inf)))
+                    lo_ct = max(1e-4, float(q_scan[max(0, i_ct - 2)]))
+                    hi_ct = float(q_scan[min(len(q_scan) - 1, i_ct + 2)])
+                    q_eq_emp, p_eq_emp = _minimizar_acotado(lambda q: _eval_escalar(f_ct, q) / q, lo_ct, hi_ct)
+
+                    q_tope_graf = max(22.0, q_eq_emp * 1.8, q_cierre * 2.2)
+                    q_vector = np.linspace(max(0.25, q_tope_graf / 90.0), q_tope_graf, 260)
+                    with np.errstate(all="ignore"):
+                        ct_vector = np.broadcast_to(np.asarray(f_ct(q_vector), dtype=float), q_vector.shape)
+                        cv_vector = np.broadcast_to(np.asarray(f_cv(q_vector), dtype=float), q_vector.shape)
+                        cmg_vector = np.broadcast_to(np.asarray(f_cmg(q_vector), dtype=float), q_vector.shape)
+
+                    cfme_vector = cf_num / q_vector
+                    cvme_vector = cv_vector / q_vector
+                    ctme_vector = ct_vector / q_vector
+
+                    m1, m2, m3 = st.columns(3)
+                    m1.metric("Costo Fijo Total (CF)", _moneda(cf_num))
+                    m2.metric("Punto de Cierre (Mín CVMe)", f"Q = {q_cierre:.2f}  ·  P_cierre = {_moneda(p_cierre)}")
+                    m3.metric("Punto de Nivelación / Equilibrio (Mín CTMe)", f"Q = {q_eq_emp:.2f}  ·  P_eq = {_moneda(p_eq_emp)}")
+
+                    if p_merc < p_cierre - 1e-6:
+                        st.error(f"⛔ **Decisión a Corto Plazo ($P = {_moneda(p_merc)} < P_{{\\text{{cierre}}}}$):** La empresa **DEBE CERRAR** temporalmente ($Q^* = 0$) porque el precio no cubre ni siquiera los costos variables medios.")
+                    elif p_merc < p_eq_emp - 1e-6:
+                        st.warning(f"⚠️ **Decisión a Corto Plazo ($P_{{\\text{{cierre}}}} \\le P = {_moneda(p_merc)} < P_{{\\text{{eq}}}}$):** La empresa **PRODUCE CON PÉRDIDAS** porque cubre sus costos variables y amortiza parte de los costos fijos.")
+                    else:
+                        st.success(f"✅ **Decisión a Corto Plazo ($P = {_moneda(p_merc)} \\ge P_{{\\text{{eq}}}}$):** La empresa **OPERA CON BENEFICIOS ECONÓMICOS EXTRAORDINARIOS** (o normales en el umbral).")
+
+                    cg1, cg2 = st.columns([1.3, 1])
+                    with cg1:
+                        fig_c, ax_c = _lienzo_econ(xlabel="Producción (Q)", ylabel="Costo Unitario / Marginal ($)", titulo="Curvas de Costos Medios y Marginal (CFMe, CVMe, CTMe, CMg)")
+                        ax_c.plot(q_vector, cmg_vector, color=ROJO, lw=2.5, label="Costo Marginal (CMg)")
+                        ax_c.plot(q_vector, ctme_vector, color=AZUL, lw=2.3, label="Costo Total Medio (CTMe)")
+                        ax_c.plot(q_vector, cvme_vector, color=VERDE, lw=2.1, ls="--", label="Costo Variable Medio (CVMe)")
+                        ax_c.plot(q_vector, cfme_vector, color=MORADO, lw=1.8, ls=":", label="Costo Fijo Medio (CFMe = CF/Q)")
+                        ax_c.axhline(p_merc, color=NARANJA, lw=1.6, ls="-.", label=f"Precio Mercado P = {_moneda(p_merc)}")
+                        ax_c.plot([q_cierre], [p_cierre], "o", color=VERDE, ms=8, zorder=7)
+                        ax_c.plot([q_eq_emp], [p_eq_emp], "o", color=AZUL, ms=8, zorder=7)
+                        ax_c.set_ylim(0, max(p_eq_emp * 2.2, p_merc * 1.4, p_cierre * 1.6, 10.0))
+                        ax_c.legend(loc="upper right", fontsize=8.0, framealpha=0.94)
+                        mostrar_figura_segura(fig_c)
+
+                    with cg2:
+                        paso_t = max(1, int(round(q_tope_graf / 20.0)))
+                        q_tabla = np.arange(paso_t, paso_t * 20 + 1, paso_t, dtype=float)
+                        df_costos = pd.DataFrame({
+                            "Q": q_tabla.astype(int),
+                            "CFMe": cf_num / q_tabla,
+                            "CVMe": np.broadcast_to(np.asarray(f_cv(q_tabla), dtype=float), q_tabla.shape) / q_tabla,
+                            "CTMe": np.broadcast_to(np.asarray(f_ct(q_tabla), dtype=float), q_tabla.shape) / q_tabla,
+                            "CMg": np.broadcast_to(np.asarray(f_cmg(q_tabla), dtype=float), q_tabla.shape),
+                        })
+                        st.dataframe(
+                            df_costos.style.format({
+                                "CFMe": f"{SIMB_PESO}{{:,.2f}}",
+                                "CVMe": f"{SIMB_PESO}{{:,.2f}}",
+                                "CTMe": f"{SIMB_PESO}{{:,.2f}}",
+                                "CMg": f"{SIMB_PESO}{{:,.2f}}",
+                            }),
+                            use_container_width=True,
+                            height=390,
+                            hide_index=True,
+                        )
+                except TimeoutError:
+                    st.error("⏱️ La simplificación simbólica de CT(Q) excedió el tiempo límite.")
+                except Exception as e:
+                    st.error("⛔ No se pudo evaluar la estructura de costos para esa expresión: " + str(e))
 
 
 # ==============================================================================
@@ -644,29 +732,56 @@ with tab_estructuras:
             c1_ol = o3.number_input("Costo Marginal Empresa 1 (c₁):", min_value=0.0, value=30.0, step=2.0, key="ol_c1")
             c2_ol = o4.number_input("Costo Marginal Empresa 2 (c₂):", min_value=0.0, value=30.0, step=2.0, key="ol_c2")
 
-            if a_ol <= max(c1_ol, c2_ol):
-                st.error("El parámetro 'a' debe superar los costos marginales c₁ y c₂.")
+            if a_ol <= min(c1_ol, c2_ol):
+                st.error("El tamaño de mercado 'a' debe superar al menos al menor de los costos marginales.")
             else:
-                # Cournot: q1 = (a - 2*c1 + c2)/(3b), q2 = (a - 2*c2 + c1)/(3b)
-                q1_cour = max(0.0, (a_ol - 2 * c1_ol + c2_ol) / (3.0 * b_ol))
-                q2_cour = max(0.0, (a_ol - 2 * c2_ol + c1_ol) / (3.0 * b_ol))
+                # Cournot-Nash exacto (incluyendo soluciones de esquina con costos asimétricos)
+                q1_int = (a_ol - 2.0 * c1_ol + c2_ol) / (3.0 * b_ol)
+                q2_int = (a_ol - 2.0 * c2_ol + c1_ol) / (3.0 * b_ol)
+                if q2_int <= 0.0:
+                    q2_cour = 0.0
+                    q1_cour = max(0.0, (a_ol - c1_ol) / (2.0 * b_ol))
+                elif q1_int <= 0.0:
+                    q1_cour = 0.0
+                    q2_cour = max(0.0, (a_ol - c2_ol) / (2.0 * b_ol))
+                else:
+                    q1_cour, q2_cour = q1_int, q2_int
                 Q_cour = q1_cour + q2_cour
-                P_cour = a_ol - b_ol * Q_cour
+                P_cour = max(0.0, a_ol - b_ol * Q_cour)
                 pi1_cour = (P_cour - c1_ol) * q1_cour
                 pi2_cour = (P_cour - c2_ol) * q2_cour
 
-                # Stackelberg (Empresa 1 Líder, Empresa 2 Seguidora):
-                q1_stack = max(0.0, (a_ol - 2 * c1_ol + c2_ol) / (2.0 * b_ol))
-                q2_stack = max(0.0, (a_ol - c2_ol - b_ol * q1_stack) / (2.0 * b_ol))
+                # Stackelberg exacto (Empresa 1 Líder, Empresa 2 Seguidora: R2(q1) = max(0, (a - c2 - b*q1)/(2b)))
+                q1_det = max(0.0, (a_ol - c2_ol) / b_ol)  # umbral donde R2(q1) se anula
+                q1_st_int = (a_ol - 2.0 * c1_ol + c2_ol) / (2.0 * b_ol)
+                if q1_st_int <= 0.0:
+                    q1_stack = 0.0
+                    q2_stack = max(0.0, (a_ol - c2_ol) / (2.0 * b_ol))
+                elif q1_st_int < q1_det:
+                    q1_stack = q1_st_int
+                    q2_stack = (a_ol - c2_ol - b_ol * q1_stack) / (2.0 * b_ol)
+                else:
+                    # Sobre [q1_det, ∞), R2(q1) = 0 y el líder actúa como monopolista sujeto a q1 >= q1_det
+                    q1_mon1 = max(0.0, (a_ol - c1_ol) / (2.0 * b_ol))
+                    q1_stack = max(q1_det, q1_mon1)
+                    q2_stack = 0.0
                 Q_stack = q1_stack + q2_stack
-                P_stack = a_ol - b_ol * Q_stack
+                P_stack = max(0.0, a_ol - b_ol * Q_stack)
                 pi1_stack = (P_stack - c1_ol) * q1_stack
                 pi2_stack = (P_stack - c2_ol) * q2_stack
 
-                # Cártel / Colusión simétrica (con costo promedio si c1=c2)
-                c_med = 0.5 * (c1_ol + c2_ol)
-                Q_col = (a_ol - c_med) / (2.0 * b_ol)
+                # Cártel / Colusión eficiente (producción asignada a la planta de menor costo marginal)
+                c_min_col = min(c1_ol, c2_ol)
+                Q_col = (a_ol - c_min_col) / (2.0 * b_ol)
                 P_col = a_ol - b_ol * Q_col
+                if abs(c1_ol - c2_ol) < 1e-9:
+                    q1_col, q2_col = 0.5 * Q_col, 0.5 * Q_col
+                elif c1_ol < c2_ol:
+                    q1_col, q2_col = Q_col, 0.0
+                else:
+                    q1_col, q2_col = 0.0, Q_col
+                pi1_col = (P_col - c1_ol) * q1_col
+                pi2_col = (P_col - c2_ol) * q2_col
 
                 co1, co2 = st.columns([1.15, 1.2])
                 with co1:
@@ -675,15 +790,17 @@ with tab_estructuras:
                         f"|---|---|---|---|---|---|---|\n"
                         f"| **Cournot-Nash (Simultáneo)** | `{q1_cour:.2f}` | `{q2_cour:.2f}` | `{Q_cour:.2f}` | `{_moneda(P_cour)}` | `{_moneda(pi1_cour)}` | `{_moneda(pi2_cour)}` |\n"
                         f"| **Stackelberg (1 Líder, 2 Seguidora)** | `{q1_stack:.2f}` | `{q2_stack:.2f}` | `{Q_stack:.2f}` | `{_moneda(P_stack)}` | `{_moneda(pi1_stack)}` | `{_moneda(pi2_stack)}` |\n"
-                        f"| **Cártel / Colusión (Monopolio)** | `{Q_col/2:.2f}` | `{Q_col/2:.2f}` | `{Q_col:.2f}` | `{_moneda(P_col)}` | `{_moneda((P_col-c1_ol)*Q_col/2)}` | `{_moneda((P_col-c2_ol)*Q_col/2)}` |"
+                        f"| **Cártel Eficiente (Colusión)** | `{q1_col:.2f}` | `{q2_col:.2f}` | `{Q_col:.2f}` | `{_moneda(P_col)}` | `{_moneda(pi1_col)}` | `{_moneda(pi2_col)}` |"
                     )
+                    if abs(c1_ol - c2_ol) >= 1e-9:
+                        st.caption("ℹ️ Con costos asimétricos ($c_1 \\neq c_2$), el cártel eficiente concentra la producción en la empresa de menor costo marginal y reparte beneficios vía transferencias.")
                     st.latex(
-                        r"R_1(q_2) = \frac{a - c_1 - b\,q_2}{2b}, \qquad R_2(q_1) = \frac{a - c_2 - b\,q_1}{2b}"
+                        r"R_1(q_2) = \max\!\left(0,\frac{a - c_1 - b\,q_2}{2b}\right), \qquad R_2(q_1) = \max\!\left(0,\frac{a - c_2 - b\,q_1}{2b}\right)"
                     )
 
                 with co2:
-                    max_q_ax = max((a_ol - c1_ol) / b_ol, (a_ol - c2_ol) / b_ol) * 1.05
-                    q_grid = np.linspace(0, max_q_ax, 200)
+                    max_q_ax = max((a_ol - min(c1_ol, c2_ol)) / b_ol, q1_stack, q2_stack, Q_col) * 1.08
+                    q_grid = np.linspace(0, max_q_ax, 250)
                     r2_curve = np.maximum(0.0, (a_ol - c2_ol - b_ol * q_grid) / (2.0 * b_ol))
                     q1_from_r1 = np.maximum(0.0, (a_ol - c1_ol - b_ol * q_grid) / (2.0 * b_ol))
 
@@ -692,8 +809,32 @@ with tab_estructuras:
                     ax_o.plot(q_grid, r2_curve, color=NARANJA, lw=2.4, label="Reacción Empresa 2: q₂ = R₂(q₁)")
                     ax_o.plot([q1_cour], [q2_cour], "o", color=ROJO, ms=8.5, zorder=8, label=f"Equilibrio Cournot-Nash ({q1_cour:.1f}, {q2_cour:.1f})")
                     ax_o.plot([q1_stack], [q2_stack], "s", color=VERDE, ms=8.5, zorder=8, label=f"Equilibrio Stackelberg ({q1_stack:.1f}, {q2_stack:.1f})")
-                    ax_o.plot([Q_col / 2], [Q_col / 2], "^", color=MORADO, ms=8.5, zorder=8, label=f"Colusión / Cártel ({Q_col/2:.1f}, {Q_col/2:.1f})")
+                    ax_o.plot([q1_col], [q2_col], "^", color=MORADO, ms=8.5, zorder=8, label=f"Colusión / Cártel ({q1_col:.1f}, {q2_col:.1f})")
                     ax_o.set_xlim(0, max_q_ax)
                     ax_o.set_ylim(0, max_q_ax)
                     ax_o.legend(loc="upper right", fontsize=8.0, framealpha=0.94)
                     mostrar_figura_segura(fig_o)
+
+                    widget_exportar_reporte(
+                        "Reporte de Microeconomía y Organización Industrial — MATHESIS",
+                        [
+                            (
+                                "Consumidor y Descomposición de Slutsky",
+                                [
+                                    f"- **Modelo:** `{tipo_util}` ($\\alpha={alpha_u:g}, \\beta={beta_u:g}$), $M={_moneda(M_ing)}$, $p_1={p1_u:g} \\to p_1'={p1_nuevo:g}$, $p_2={p2_u:g}$",
+                                    f"- **Cesta inicial:** `({x1_A:.3f}, {x2_A:.3f})` · **Efecto Sustitución:** `{efecto_sustitucion:+.4f}` · **Efecto Ingreso:** `{efecto_ingreso:+.4f}`",
+                                ],
+                            ),
+                            (
+                                "Equilibrios de Duopolio ($P(Q) = a - b(q_1 + q_2)$)",
+                                [
+                                    f"- **Parámetros:** $a={a_ol:g}, b={b_ol:g}, c_1={c1_ol:g}, c_2={c2_ol:g}$",
+                                    f"- **Cournot–Nash:** $(q_1^*, q_2^*) = ({q1_cour:.2f}, {q2_cour:.2f})$, $P^* = {_moneda(P_cour)}$",
+                                    f"- **Stackelberg (1 Líder):** $(q_1^*, q_2^*) = ({q1_stack:.2f}, {q2_stack:.2f})$, $P^* = {_moneda(P_stack)}$",
+                                    f"- **Cártel Eficiente:** $(q_1^*, q_2^*) = ({q1_col:.2f}, {q2_col:.2f})$, $P^* = {_moneda(P_col)}$",
+                                ],
+                            ),
+                        ],
+                        archivo_base="reporte_microeconomia_mathesis",
+                        key_prefix="eco_rep",
+                    )

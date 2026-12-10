@@ -12,6 +12,7 @@ from utils import (  # noqa: E402
     gestionar_inventario_sidebar,
     imprimir_matriz_simbolica,
     inicializar_estado,
+    latex_identificador,
     leer_expresion_st,
 )
 
@@ -108,7 +109,7 @@ with tab_gestion:
             else:
                 matriz_temp = sp.Matrix(matriz_elementos)
                 st.markdown("**Vista previa:**")
-                st.latex((nombre_nueva if nombre_nueva else "M") + " = " + sp.latex(matriz_temp))
+                st.latex(latex_identificador(nombre_nueva if nombre_nueva else "M") + " = " + sp.latex(matriz_temp))
 
                 if st.button("💾 Guardar Matriz", key="btn_guardar_mat_manual", use_container_width=True):
                     if not nombre_nueva:
@@ -320,20 +321,26 @@ with tab_propiedades:
                             if M_prop.is_square:
                                 det_v = calcular_con_limite(M_prop.det, timeout=6)
                                 traza_v = M_prop.trace()
+                                es_compleja = M_prop.has(sp.I)
+                                adj_op = M_prop.H if es_compleja else M_prop.T
                                 es_inv = sp.simplify(det_v) != 0
-                                es_sim = sp.simplify(M_prop - M_prop.T) == sp.zeros(M_prop.rows, M_prop.cols)
-                                es_antisim = sp.simplify(M_prop + M_prop.T) == sp.zeros(M_prop.rows, M_prop.cols)
-                                es_ort = es_inv and (sp.simplify(M_prop.T * M_prop - sp.eye(M_prop.rows)) == sp.zeros(M_prop.rows, M_prop.cols))
+                                es_sim = sp.simplify(M_prop - adj_op) == sp.zeros(M_prop.rows, M_prop.cols)
+                                es_antisim = sp.simplify(M_prop + adj_op) == sp.zeros(M_prop.rows, M_prop.cols)
+                                es_ort = es_inv and (sp.simplify(adj_op * M_prop - sp.eye(M_prop.rows)) == sp.zeros(M_prop.rows, M_prop.cols))
                                 es_idem = sp.simplify(M_prop * M_prop - M_prop) == sp.zeros(M_prop.rows, M_prop.cols)
                                 c3.metric("¿Es Invertible?", "Sí (No singular)" if es_inv else "No (Singular)")
 
-                                st.latex(r"\det(" + mat_sel_nombre + ") = " + sp.latex(det_v) + r", \qquad \operatorname{tr}(" + mat_sel_nombre + ") = " + sp.latex(traza_v))
+                                nom_ltx = latex_identificador(mat_sel_nombre)
+                                st.latex(r"\det(" + nom_ltx + ") = " + sp.latex(det_v) + r", \qquad \operatorname{tr}(" + nom_ltx + ") = " + sp.latex(traza_v))
+                                et_sim = "Hermitiana ($A^* = A$)" if es_compleja else "Simétrica ($A^T = A$)"
+                                et_anti = "Antihermitiana ($A^* = -A$)" if es_compleja else "Antisimétrica ($A^T = -A$)"
+                                et_ort = "Unitaria ($A^* A = I$)" if es_compleja else "Ortogonal ($A^T A = I$)"
                                 st.markdown(
-                                    f"| Propiedad | Veredicto | Criterio |\n|---|---|---|\n"
-                                    f"| **Simétrica** | {'✅ Sí' if es_sim else '❌ No'} | $A^T = A$ |\n"
-                                    f"| **Antisimétrica** | {'✅ Sí' if es_antisim else '❌ No'} | $A^T = -A$ |\n"
-                                    f"| **Ortogonal** | {'✅ Sí' if es_ort else '❌ No'} | $A^T A = I$ |\n"
-                                    f"| **Idempotente (Proyección)** | {'✅ Sí' if es_idem else '❌ No'} | $A^2 = A$ |"
+                                    f"| Propiedad | Veredicto |\n|---|---|\n"
+                                    f"| **{et_sim}** | {'✅ Sí' if es_sim else '❌ No'} |\n"
+                                    f"| **{et_anti}** | {'✅ Sí' if es_antisim else '❌ No'} |\n"
+                                    f"| **{et_ort}** | {'✅ Sí' if es_ort else '❌ No'} |\n"
+                                    f"| **Idempotente ($A^2 = A$)** | {'✅ Sí' if es_idem else '❌ No'} |"
                                 )
                             else:
                                 c3.metric("Invertible", "No (No es cuadrada)")
@@ -472,9 +479,13 @@ with tab_descomp:
                                 st.markdown("**Matriz Triangular Superior ($U$):**")
                                 imprimir_matriz_simbolica(U_m)
                             if perm:
-                                st.info(f"Se aplicaron permutaciones de renglón: {perm}")
+                                P_mat = sp.eye(M_d.rows)
+                                for i_sw, j_sw in perm:
+                                    P_mat.row_swap(i_sw, j_sw)
+                                st.info("Se aplicaron permutaciones de renglón ($P \\cdot A = L \\cdot U$). Matriz de permutación $P$:")
+                                imprimir_matriz_simbolica(P_mat)
                             else:
-                                st.success("Factorización directa sin permutación de filas ($A = L \\cdot U$).")
+                                st.success("Factorización directa sin permutación de filas ($A = L \\cdot U$, con $P = I$).")
                     except Exception as e:
                         st.error("No fue posible realizar la factorización LU: " + str(e))
 
@@ -513,7 +524,17 @@ with tab_descomp:
                         st.markdown("**Pseudoinversa de Moore-Penrose ($A^+$):**")
                         mat_pinv = sp.Matrix(np.round(pinv_np, 4))
                         imprimir_matriz_simbolica(mat_pinv)
-                        st.session_state.temp_prop_matriz = mat_pinv
+                        st.session_state.temp_pinv_svd = mat_pinv
+                if "temp_pinv_svd" in st.session_state:
+                    cs_svd1, cs_svd2 = st.columns([2, 1])
+                    with cs_svd1:
+                        nom_pinv_s = st.text_input("Guardar pseudoinversa A⁺ como:", value="PINV_" + mat_d_nom, key="in_save_pinv_svd").upper().strip()
+                    with cs_svd2:
+                        st.write("")
+                        if st.button("💾 Guardar A⁺", key="btn_save_pinv_svd", use_container_width=True) and nom_pinv_s:
+                            st.session_state.mis_matrices[nom_pinv_s] = st.session_state.pop("temp_pinv_svd")
+                            st.success(f"Guardada como '{nom_pinv_s}'.")
+                            st.rerun()
 
             with t_cuad:
                 st.caption("Analiza la forma cuadrática $Q(\\mathbf{x}) = \\mathbf{x}^T A \\mathbf{x}$ usando la parte simétrica $A_s = \\frac{1}{2}(A + A^T)$ y los menores principales líderes.")
@@ -523,7 +544,9 @@ with tab_descomp:
                     try:
                         n_q = M_d.rows
                         A_sim = sp.simplify((M_d + M_d.T) / 2)
-                        vars_q = sp.symbols("x1:" + str(n_q + 1))
+                        usados_q = {s.name for s in A_sim.free_symbols}
+                        pref_q = "u" if any(f"x{k}" in usados_q for k in range(1, n_q + 1)) else "x"
+                        vars_q = sp.symbols(pref_q + "1:" + str(n_q + 1))
                         vec_x = sp.Matrix(vars_q)
                         pol_q = sp.expand((vec_x.T * A_sim * vec_x)[0])
 
@@ -604,12 +627,31 @@ with tab_espectral:
                             datos_esp["numerico"] = True
                             w, v = np.linalg.eig(A_num)
                             columnas_P = []
+                            grupos_num = []
                             for i in range(len(w)):
-                                val_propio = np.round(w[i], 4)
-                                val_str = str(val_propio).replace("j", "i").replace("(", "").replace(")", "")
+                                val_c = complex(w[i])
                                 vec_propio = sp.Matrix(np.round(v[:, i], 4))
                                 columnas_P.append(vec_propio)
-                                datos_esp["espectro"].append((val_str, 1, 1, [vec_propio]))
+                                colocado = False
+                                for grp in grupos_num:
+                                    if abs(val_c - grp[0]) < 1e-4:
+                                        grp[1] += 1
+                                        grp[2].append(vec_propio)
+                                        colocado = True
+                                        break
+                                if not colocado:
+                                    grupos_num.append([val_c, 1, [vec_propio]])
+                            for val_c, m_cnt, v_list in grupos_num:
+                                re_v = 0.0 if abs(val_c.real) < 1e-9 else round(val_c.real, 4)
+                                im_v = 0.0 if abs(val_c.imag) < 1e-9 else round(val_c.imag, 4)
+                                if im_v == 0.0:
+                                    val_ltx = f"{re_v:g}"
+                                elif re_v == 0.0:
+                                    val_ltx = f"{im_v:g}i"
+                                else:
+                                    val_ltx = f"{re_v:g} {'+' if im_v > 0 else '-'} {abs(im_v):g}i"
+                                r_g = int(np.linalg.matrix_rank(np.column_stack([np.array(vv.tolist(), dtype=complex).ravel() for vv in v_list]), tol=1e-4))
+                                datos_esp["espectro"].append((val_ltx, m_cnt, r_g, v_list))
 
                             rango_P = np.linalg.matrix_rank(v, tol=1e-5)
                             if rango_P == A.shape[0]:
@@ -784,6 +826,8 @@ with tab_avanzadas:
                                 st.session_state.temp_avanzada = H
                             except TimeoutError as e:
                                 st.error(str(e))
+                            except Exception as e:
+                                st.error("Error al calcular la Hessiana: " + str(e))
 
     with col_av2:
         with st.container(border=True):

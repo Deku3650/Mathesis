@@ -13,6 +13,7 @@ from utils import (  # noqa: E402
     gestionar_inventario_sidebar,
     imprimir_matriz_simbolica,
     inicializar_estado,
+    latex_identificador,
     leer_expresion_st,
     mostrar_figura_segura,
 )
@@ -179,7 +180,7 @@ with tab_ops:
 
                 elif operacion == "Norma ‖v‖":
                     norma_v1 = sp.simplify(v1.norm())
-                    st.latex(r"\|\mathbf{" + str(v1_nombre) + r"}\| = " + sp.latex(norma_v1) + r" \approx " + sp.latex(sp.N(norma_v1, 6)))
+                    st.latex(r"\|" + latex_identificador(v1_nombre) + r"\| = " + sp.latex(norma_v1) + r" \approx " + sp.latex(sp.N(norma_v1, 6)))
 
                 elif operacion == "Vector Unitario (Normalizar)":
                     if sp.simplify(v1.norm()) == 0:
@@ -200,8 +201,8 @@ with tab_ops:
                         vol_par = sp.simplify(sp.Abs(prod_mixto))
                         vol_tet = sp.simplify(vol_par / 6)
                         st.latex(
-                            r"[\mathbf{" + str(v1_nombre) + r"}, \mathbf{" + str(v2_nombre) + r"}, \mathbf{" + str(v3_nombre)
-                            + r"}] = \det" + sp.latex(mat_3v) + " = " + sp.latex(prod_mixto)
+                            "[" + latex_identificador(v1_nombre) + ", " + latex_identificador(v2_nombre) + ", " + latex_identificador(v3_nombre)
+                            + r"] = \det" + sp.latex(mat_3v) + " = " + sp.latex(prod_mixto)
                         )
                         m1, m2, m3 = st.columns(3)
                         m1.metric("Volumen del Paralelepípedo", f"{float(sp.N(vol_par)):.4f}" if not vol_par.free_symbols else str(vol_par))
@@ -221,14 +222,15 @@ with tab_ops:
                             imprimir_matriz_simbolica(res)
                         elif operacion.startswith("Distancia"):
                             dist = sp.simplify((v1 - v2).norm())
+                            n1_ltx, n2_ltx = latex_identificador(v1_nombre), latex_identificador(v2_nombre)
                             st.latex(
-                                "d(" + str(v1_nombre) + ", " + str(v2_nombre) + r") = \|\mathbf{"
-                                + str(v1_nombre) + r"} - \mathbf{" + str(v2_nombre) + r"}\| = "
+                                "d(" + n1_ltx + ", " + n2_ltx + r") = \|"
+                                + n1_ltx + " - " + n2_ltx + r"\| = "
                                 + sp.latex(dist) + r" \approx " + sp.latex(sp.N(dist, 6))
                             )
                         elif operacion.startswith("Producto Punto"):
                             dot = sp.simplify(v1.dot(v2.conjugate()))
-                            st.latex(r"\langle \mathbf{" + str(v1_nombre) + r"}, \mathbf{" + str(v2_nombre) + r"} \rangle = " + sp.latex(dot))
+                            st.latex(r"\langle " + latex_identificador(v1_nombre) + ", " + latex_identificador(v2_nombre) + r" \rangle = " + sp.latex(dot))
                             if dot == 0:
                                 st.info("✅ El producto punto es 0: los vectores son **ortogonales**.")
                         elif operacion.startswith("Producto Cruz"):
@@ -244,7 +246,8 @@ with tab_ops:
                             if sp.simplify(v1.norm()) == 0 or sp.simplify(v2.norm()) == 0:
                                 st.error("⛔ El ángulo no está definido si alguno de los vectores es el vector nulo.")
                             else:
-                                cos_theta = sp.simplify(v1.dot(v2) / (v1.norm() * v2.norm()))
+                                prod_herm = sp.re(v1.dot(v2.conjugate()))
+                                cos_theta = sp.simplify(prod_herm / (v1.norm() * v2.norm()))
                                 ang = sp.acos(cos_theta)
                                 st.latex(
                                     r"\cos(\theta) = " + sp.latex(cos_theta)
@@ -380,40 +383,47 @@ with tab_sistemas:
                         M_aug[i, j] = val
 
             if not error_parser:
-                A_coef = M_aug[:, :n_vars]
-                rref_aug, _ = calcular_con_limite(M_aug.rref, timeout=6)
-                rg_A = A_coef.rank()
-                rg_Aug = M_aug.rank()
+                try:
+                    A_coef = M_aug[:, :n_vars]
+                    rref_aug, piv_aug = calcular_con_limite(M_aug.rref, timeout=6)
+                    _, piv_A = calcular_con_limite(A_coef.rref, timeout=6)
+                    rg_A = len(piv_A)
+                    rg_Aug = len(piv_aug)
 
-                c_mat1, c_mat2 = st.columns(2, gap="large")
-                with c_mat1:
-                    subheader_tarjeta("Matriz Aumentada [A | b]")
-                    imprimir_matriz_simbolica(M_aug)
-                with c_mat2:
-                    subheader_tarjeta("Forma Escalonada Reducida (RREF)")
-                    imprimir_matriz_simbolica(rref_aug)
+                    c_mat1, c_mat2 = st.columns(2, gap="large")
+                    with c_mat1:
+                        subheader_tarjeta("Matriz Aumentada [A | b]")
+                        imprimir_matriz_simbolica(M_aug)
+                    with c_mat2:
+                        subheader_tarjeta("Forma Escalonada Reducida (RREF)")
+                        imprimir_matriz_simbolica(rref_aug)
 
-                st.info(
-                    f"**Teorema de Rouché-Frobenius:** "
-                    f"rg(A) = {rg_A} | rg(A | b) = {rg_Aug} | Incógnitas n = {n_vars}"
-                )
+                    st.info(
+                        f"**Teorema de Rouché-Frobenius:** "
+                        f"rg(A) = {rg_A} | rg(A | b) = {rg_Aug} | Incógnitas n = {n_vars}"
+                    )
 
-                variables = sp.symbols("x1:" + str(n_vars + 1))
-                solucion = calcular_con_limite(sp.linsolve, args=(M_aug, variables), timeout=6)
+                    usados_sys = {s.name for s in M_aug.free_symbols}
+                    pref_sys = "u" if any(f"x{k}" in usados_sys for k in range(1, n_vars + 1)) else "x"
+                    variables = sp.symbols(pref_sys + "1:" + str(n_vars + 1))
+                    solucion = calcular_con_limite(sp.linsolve, args=(M_aug, variables), timeout=6)
 
-                if not solucion:
-                    st.error("⛔ **Sistema Incompatible (S.I.):** rg(A) < rg(A | b). No existe solución.")
-                else:
-                    sol_lista = list(solucion)[0]
-                    hay_parametros = any(val.free_symbols for val in sol_lista if hasattr(val, "free_symbols"))
-                    if not hay_parametros:
-                        st.success("✅ **Sistema Compatible Determinado (S.C.D.):** rg(A) = rg(A | b) = n. Solución única:")
+                    if not solucion or rg_A < rg_Aug:
+                        st.error("⛔ **Sistema Incompatible (S.I.):** rg(A) < rg(A | b). No existe solución.")
                     else:
+                        sol_lista = list(solucion)[0]
                         grados_lib = n_vars - rg_A
-                        st.warning(f"⚠️ **Sistema Compatible Indeterminado (S.C.I.):** Infinitas soluciones con **{grados_lib}** grado(s) de libertad:")
+                        if grados_lib == 0:
+                            st.success("✅ **Sistema Compatible Determinado (S.C.D.):** rg(A) = rg(A | b) = n. Solución única:")
+                        else:
+                            st.warning(f"⚠️ **Sistema Compatible Indeterminado (S.C.I.):** Infinitas soluciones con **{grados_lib}** grado(s) de libertad:")
 
-                    for i, var in enumerate(variables):
-                        st.latex(sp.latex(var) + " = " + sp.latex(sol_lista[i]))
+                        for i, var in enumerate(variables):
+                            st.latex(sp.latex(var) + " = " + sp.latex(sol_lista[i]))
+                except TimeoutError as te:
+                    st.error(str(te))
+                except Exception as e_sys:
+                    st.error("Error al resolver el sistema: " + str(e_sys))
 
 # ------------------------------------------------------------------------------
 # TAB 5: ANÁLISIS DE CONJUNTOS, GRAM-SCHMIDT, BASE DUAL Y PROYECCIÓN EN SUBESPACIOS
@@ -500,11 +510,14 @@ with tab_analisis_conjunto:
                         st.error(f"El vector {vec_objetivo_nom} debe tener dimensión {dim}.")
                     elif st.button("🎯 Calcular Proyección Ortogonal sobre W y Distancia Mínima", use_container_width=True):
                         try:
-                            base_w_ort = calcular_con_limite(sp.GramSchmidt, args=(vectores,), kwargs={"orthonormal": False}, timeout=8)
+                            base_cols = calcular_con_limite(mat_conjunto.columnspace, timeout=6)
                             proy_w = sp.zeros(dim, 1)
-                            for u_k in base_w_ort:
-                                if u_k.norm() != 0:
-                                    proy_w += (b_vec.dot(u_k) / u_k.dot(u_k)) * u_k
+                            if base_cols:
+                                base_w_ort = calcular_con_limite(sp.GramSchmidt, args=(base_cols,), kwargs={"orthonormal": False}, timeout=8)
+                                for u_k in base_w_ort:
+                                    den_uk = sp.simplify(u_k.dot(u_k.conjugate()))
+                                    if den_uk != 0:
+                                        proy_w += (b_vec.dot(u_k.conjugate()) / den_uk) * u_k
                             proy_w = sp.simplify(proy_w)
                             comp_perp = sp.simplify(b_vec - proy_w)
                             dist_w = sp.simplify(comp_perp.norm())
@@ -521,8 +534,9 @@ with tab_analisis_conjunto:
                                 st.latex(r"d(\mathbf{b}, W) = \|\mathbf{b}^\perp\| = " + sp.latex(dist_w))
 
                             if es_base:
-                                coords_b = sp.simplify(mat_conjunto.inv() * b_vec)
-                                st.markdown(f"**Vector de coordenadas $[\\mathbf{{{vec_objetivo_nom}}}]_S$ en la base $S$:**")
-                                imprimir_matriz_simbolica(coords_b)
+                                coords_b = calcular_con_limite(lambda: sp.simplify(mat_conjunto.inv() * b_vec), timeout=6)
+                                st.latex("[" + latex_identificador(vec_objetivo_nom) + "]_S = " + sp.latex(coords_b))
+                        except TimeoutError as te_p:
+                            st.error(str(te_p))
                         except Exception as e:
                             st.error("Error al calcular la proyección: " + str(e))

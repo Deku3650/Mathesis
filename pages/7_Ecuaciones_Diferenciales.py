@@ -15,7 +15,7 @@ st.set_page_config(
 
 from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
 from interprete_latex import ErrorLatex, ErrorNoSoportado, latex_a_sympy, leer_en_espanol  # noqa: E402
-from teclado_matematico import LAYOUTS, teclado_matematico  # noqa: E402
+from teclado_matematico import teclado_matematico  # noqa: E402
 from utils import (  # noqa: E402
     calcular_con_limite,
     imprimir_matriz_simbolica,
@@ -26,12 +26,6 @@ from utils import (  # noqa: E402
 
 cargar_estilos_globales()
 inicializar_estado()
-
-# Registrar layout "edo" en el teclado matemático (sin las pestañas de conjuntos/lógica #&* ni ℝⁿ)
-if "edo" not in LAYOUTS and "calculo" in LAYOUTS:
-    LAYOUTS["edo"] = {
-        "tabs": [t for t in LAYOUTS["calculo"]["tabs"] if t.get("id") in ("123", "fx", "trig", "abc")]
-    }
 
 AZUL = "#0369a1"
 NARANJA = "#ea580c"
@@ -70,6 +64,47 @@ def _limpiar_vector_propio(v: sp.Matrix) -> sp.Matrix:
         return v_ent
     except Exception:
         return v
+
+
+def _partes_complejas(val) -> tuple[float, float]:
+    """Evalúa numéricamente Re(val) e Im(val) con tolerancia para evitar falsos complejos del casus irreducibilis."""
+    z = complex(sp.N(val, 30))
+    re_f = 0.0 if abs(z.real) < 1e-11 else float(z.real)
+    im_f = 0.0 if abs(z.imag) < 1e-9 else float(z.imag)
+    return re_f, im_f
+
+
+def _grafica_traza_determinante(tr_val: float, det_val: float):
+    """Diagrama clásico de bifurcación en el plano Traza-Determinante (τ, Δ_det) para sistemas 2×2."""
+    lim_t = max(5.0, abs(tr_val) * 1.45)
+    lim_d = max(7.0, abs(det_val) * 1.45, (lim_t ** 2) / 4.0 * 0.75)
+    ts = np.linspace(-lim_t, lim_t, 300)
+    parab = 0.25 * (ts ** 2)
+
+    fig, ax = plt.subplots(figsize=(6.4, 4.4), dpi=105, facecolor=FONDO)
+    ax.set_facecolor("#fbfdff")
+    ax.grid(True, which="major", color="#cbd5e1", lw=0.85, alpha=0.9)
+    ax.axhline(0, color=OSCURO, lw=1.4, zorder=2)
+    ax.axvline(0, color=OSCURO, lw=1.4, zorder=2)
+    ax.plot(ts, parab, color=MORADO, lw=2.2, label=r"Parábola $\det(A) = \frac{1}{4}\operatorname{tr}(A)^2$ ($\Delta = 0$)", zorder=4)
+
+    ax.fill_between(ts, parab, lim_d, color=AZUL, alpha=0.08)
+    ax.fill_between(ts, -lim_d, 0, color=NARANJA, alpha=0.08)
+
+    ax.text(-lim_t * 0.62, min(lim_d * 0.72, 0.25 * (lim_t * 0.62) ** 2 + lim_d * 0.22), "Espiral\nAtractora", fontsize=8, color=VERDE, ha="center", fontweight="bold")
+    ax.text(lim_t * 0.62, min(lim_d * 0.72, 0.25 * (lim_t * 0.62) ** 2 + lim_d * 0.22), "Espiral\nRepulsora", fontsize=8, color=ROJO, ha="center", fontweight="bold")
+    ax.text(-lim_t * 0.75, lim_d * 0.14, "Nodo Atractor", fontsize=8, color=VERDE, ha="center")
+    ax.text(lim_t * 0.75, lim_d * 0.14, "Nodo Repulsor", fontsize=8, color=ROJO, ha="center")
+    ax.text(0.0, -lim_d * 0.55, "Punto Silla (det A < 0)", fontsize=8.5, color=NARANJA, ha="center", fontweight="bold")
+
+    ax.plot([tr_val], [det_val], "o", color=ROJO, ms=9, zorder=7, label=f"Sistema actual: (tr={tr_val:.3g}, det={det_val:.3g})")
+    ax.set_xlim(-lim_t, lim_t)
+    ax.set_ylim(-lim_d, lim_d)
+    ax.set_xlabel("Traza τ = tr(A)", fontsize=9.5, fontweight="bold", color=OSCURO)
+    ax.set_ylabel("Determinante Δ_det = det(A)", fontsize=9.5, fontweight="bold", color=OSCURO)
+    ax.set_title("Plano Traza–Determinante (Clasificación en ℝ²)", fontsize=10, fontweight="bold", color=OSCURO)
+    ax.legend(loc="upper center", fontsize=8, framealpha=0.94)
+    return fig
 
 
 def _lienzo_fase_2d(w=5.6, h=5.2, lim=4.0, xlabel="x₁", ylabel="x₂", titulo=""):
@@ -515,404 +550,453 @@ with tab_sistemas:
     t_sym = sp.Symbol("t", real=True)
     lam_sym = sp.Symbol("lambda")
 
-    char_poly = calcular_con_limite(A_sp.charpoly, args=(lam_sym,), timeout=8)
-    eigenvects_raw = calcular_con_limite(A_sp.eigenvects, timeout=8)
-    tiene_complejos = any(sp.im(ev[0]) != 0 for ev in eigenvects_raw)
-    suma_mg = sum(len(ev[2]) for ev in eigenvects_raw)
-
-    with st.container(border=True):
-        header_tarjeta("1. Sistema Diferencial, Puntos Singulares y Valores Propios")
-        c_p1, c_p2 = st.columns(2)
-        with c_p1:
-            vars_x = [sp.Symbol(f"x_{i+1}") for i in range(dim_sys)]
-            dot_x = [sp.Symbol(f"\\dot{{x}}_{i+1}") for i in range(dim_sys)]
-            st.markdown("**Sistema $\\dot{x} = Ax$:**")
-            st.latex(sp.latex(sp.Matrix(dot_x)) + " = " + sp.latex(A_sp) + sp.latex(sp.Matrix(vars_x)))
-            det_A = sp.simplify(A_sp.det())
-            if det_A != 0:
-                st.success("Punto singular (equilibrio) único en el origen: $\\mathbf{x} = \\mathbf{0}$ ($\\det(A) = " + sp.latex(det_A) + " \\neq 0$).")
-            else:
-                st.warning("La matriz tiene $\\det(A) = 0$: existe todo un subespacio de puntos de equilibrio $\\ker(A)$.")
-        with c_p2:
-            st.markdown("**Polinomio Característico $P_A(\\lambda)$ y Valores Propios:**")
-            st.latex("P_A(\\lambda) = " + sp.latex(char_poly.as_expr()) + " = " + sp.latex(sp.factor(char_poly.as_expr())))
-            raices_ltx = [
-                r"\lambda = " + sp.latex(sp.simplify(val)) + r" \;(\text{mult. }" + str(mult_a) + ")"
-                for val, mult_a, _ in eigenvects_raw
-            ]
-            st.latex(r", \quad ".join(raices_ltx))
-
-    # ======================================================================
-    # RAMA A: VALORES PROPIOS REALES (DIAGONALIZACIÓN)
-    # ======================================================================
-    if not tiene_complejos and suma_mg == dim_sys:
-        pares_vp = []
-        for val, mult_a, vects in eigenvects_raw:
-            for v_i in vects:
-                pares_vp.append((sp.simplify(val), _limpiar_vector_propio(v_i)))
-        pares_vp.sort(key=lambda item: float(sp.N(item[0])), reverse=True)
-
-        lams_r = [p[0] for p in pares_vp]
-        vecs_r = [p[1] for p in pares_vp]
-        P_mat = sp.Matrix.hstack(*vecs_r)
-        P_inv = calcular_con_limite(P_mat.inv, timeout=8)
-        Lambda_mat = sp.diag(*lams_r)
+    try:
+        char_poly = calcular_con_limite(A_sp.charpoly, args=(lam_sym,), timeout=8)
+        eigenvects_raw = calcular_con_limite(A_sp.eigenvects, timeout=8)
+        tiene_complejos = any(_partes_complejas(ev[0])[1] != 0.0 for ev in eigenvects_raw)
+        suma_mg = sum(len(ev[2]) for ev in eigenvects_raw)
 
         with st.container(border=True):
-            header_tarjeta("2. Resolución por Cambio de Coordenadas Canónicas y Retratos de Fase")
-            t_r_paso2, t_r_paso3, t_r_paso4, t_r_graf = st.tabs([
-                "📐 1. Vectores Propios y Cambio P",
-                "🔄 2. Sistema Canónico ẏ = Λy y Norma ‖φ(t)‖²",
-                "🔭 3. Comportamiento Asintótico y Curvas Implícitas",
-                "🎨 4. Retratos de Fase (Canónico y Original)",
-            ])
-
-            with t_r_paso2:
-                cols_vp = st.columns(dim_sys)
-                for idx, (lam_i, v_i) in enumerate(pares_vp):
-                    with cols_vp[idx]:
-                        st.markdown(f"**Valor propio $\\lambda_{{{idx+1}}} = {sp.latex(lam_i)}$:**")
-                        M_ker = A_sp - lam_i * sp.eye(dim_sys)
-                        st.latex("(A - (" + sp.latex(lam_i) + ")I) = " + sp.latex(M_ker))
-                        st.latex("v_{" + str(idx + 1) + "} = " + sp.latex(v_i))
-
-                st.divider()
-                st.markdown("**Matriz de cambio de coordenadas ($x = Py \\iff y = P^{-1}x$):**")
-                st.latex(
-                    "P = " + sp.latex(P_mat)
-                    + r", \qquad P^{-1} = " + sp.latex(P_inv)
-                    + r", \qquad \Lambda = P^{-1}AP = " + sp.latex(Lambda_mat)
-                )
-
-            with t_r_paso3:
-                cs_sym = [sp.Symbol(f"c_{i+1}", real=True) for i in range(dim_sys)]
-                phi_y = sp.Matrix([cs_sym[i] * sp.exp(lams_r[i] * t_sym) for i in range(dim_sys)])
-                phi_x = sp.simplify(P_mat * phi_y)
-
-                st.markdown("**1. Sistema desacoplado en coordenadas canónicas $\\dot{y} = \\Lambda y$ y su solución $\\varphi_\\Lambda(t)$:**")
-                st.latex(r"\dot{y} = " + sp.latex(Lambda_mat) + r"y \implies \varphi_{\Lambda}(t) = " + sp.latex(phi_y))
-
-                st.markdown("**2. Análisis de la norma al cuadrado $\\|\\varphi_\\Lambda(t)\\|^2$:**")
-                norma_sq = sum((cs_sym[i] ** 2) * sp.exp(2 * lams_r[i] * t_sym) for i in range(dim_sys))
-                st.latex(r"\|\varphi_{\Lambda}(t)\|^{2} = " + sp.latex(norma_sq))
-
-                l_flts = [float(sp.N(l)) for l in lams_r]
-                if all(l > 0 for l in l_flts):
-                    st.info(
-                        "📈 **Nodo Repulsor (Fuente):** $\\lim_{t\\to +\\infty} \\|\\varphi(t)\\|^2 = \\infty$ y "
-                        "$\\lim_{t\\to -\\infty} \\|\\varphi(t)\\|^2 = 0$. **Las soluciones nacen en el origen ($t\\to -\\infty$) y se alejan sin cota ($t\\to +\\infty$).**"
-                    )
-                elif all(l < 0 for l in l_flts):
-                    st.info(
-                        "📉 **Nodo Atractor (Sumidero):** $\\lim_{t\\to +\\infty} \\|\\varphi(t)\\|^2 = 0$ y "
-                        "$\\lim_{t\\to -\\infty} \\|\\varphi(t)\\|^2 = \\infty$. **Las soluciones vienen desde el infinito ($t\\to -\\infty$) y tienden al origen ($t\\to +\\infty$).**"
-                    )
+            header_tarjeta("1. Sistema Diferencial, Puntos Singulares y Valores Propios")
+            c_p1, c_p2 = st.columns(2)
+            with c_p1:
+                vars_x = [sp.Symbol(f"x_{i+1}") for i in range(dim_sys)]
+                dot_x = [sp.Symbol(f"\\dot{{x}}_{i+1}") for i in range(dim_sys)]
+                st.markdown("**Sistema $\\dot{x} = Ax$:**")
+                st.latex(sp.latex(sp.Matrix(dot_x)) + " = " + sp.latex(A_sp) + sp.latex(sp.Matrix(vars_x)))
+                det_A = sp.simplify(A_sp.det())
+                if det_A != 0:
+                    st.success("Punto singular (equilibrio) único en el origen: $\\mathbf{x} = \\mathbf{0}$ ($\\det(A) = " + sp.latex(det_A) + " \\neq 0$).")
                 else:
-                    st.info(
-                        "🔀 **Punto Silla (Hiperbólico):** Tanto para $t\\to +\\infty$ como para $t\\to -\\infty$, "
-                        "$\\|\\varphi(t)\\|^2 \\to \\infty$ (salvo sobre las variedades invariantes donde alguna constante es cero)."
-                    )
+                    st.warning("La matriz tiene $\\det(A) = 0$: existe todo un subespacio de puntos de equilibrio $\\ker(A)$ (equilibrios no aislados).")
+            with c_p2:
+                st.markdown("**Polinomio Característico $P_A(\\lambda)$ y Valores Propios:**")
+                st.latex("P_A(\\lambda) = " + sp.latex(char_poly.as_expr()) + " = " + sp.latex(sp.factor(char_poly.as_expr())))
+                raices_ltx = [
+                    r"\lambda = " + sp.latex(sp.simplify(val)) + r" \;(\text{mult. }" + str(mult_a) + ")"
+                    for val, mult_a, _ in eigenvects_raw
+                ]
+                st.latex(r", \quad ".join(raices_ltx))
 
-                st.markdown("**3. Solución general en las coordenadas originales $\\varphi_A(t) = P\\varphi_\\Lambda(t)$:**")
-                suma_vec_ltx = " + ".join(f"c_{{{i+1}}} e^{{{sp.latex(lams_r[i])}t}} " + sp.latex(vecs_r[i]) for i in range(dim_sys))
-                st.latex(r"\varphi_A(t) = P\varphi_{\Lambda}(t) = " + suma_vec_ltx + " = " + sp.latex(phi_x))
-
-            with t_r_paso4:
-                if dim_sys == 2:
-                    l1, l2 = lams_r[0], lams_r[1]
-                    st.markdown("**1. Pendiente de los vectores tangentes en coordenadas canónicas ($m_y = \\dot{y}_2 / \\dot{y}_1$):**")
-                    cociente_y = sp.simplify((l2 * cs_sym[1] * sp.exp(l2 * t_sym)) / (l1 * cs_sym[0] * sp.exp(l1 * t_sym))) if l1 != 0 else sp.oo
-                    st.latex(r"m_y(t) = \frac{\dot{y}_2(t)}{\dot{y}_1(t)} = " + sp.latex(cociente_y))
-
-                    dif_l = float(sp.N(l2 - l1))
-                    if dif_l > 0:
-                        dom_pos, dom_neg = "v_2", "v_1"
-                        eje_pos, eje_neg = "y_2 (vertical)", "y_1 (horizontal)"
-                    elif dif_l < 0:
-                        dom_pos, dom_neg = "v_1", "v_2"
-                        eje_pos, eje_neg = "y_1 (horizontal)", "y_2 (vertical)"
-                    else:
-                        dom_pos = dom_neg = "todo rayo"
-                        eje_pos = eje_neg = "rectas por el origen"
-
-                    st.markdown(
-                        f"* **Cuando $t \\to +\\infty$:** domina el término asociado a $\\max(\\lambda_1, \\lambda_2)$. "
-                        f"En el plano canónico las trayectorias se alinean con el eje **${eje_pos}$**, y en el plano original tienden paralelamente al subespacio propio **$\\langle {dom_pos} \\rangle$**.\n"
-                        f"* **Cuando $t \\to -\\infty$:** domina el término asociado a $\\min(\\lambda_1, \\lambda_2)$. "
-                        f"En el plano canónico las trayectorias son tangentes al eje **${eje_neg}$**, y en el plano original son tangentes al subespacio propio **$\\langle {dom_neg} \\rangle$**."
-                    )
-
-                    if l1 != 0:
-                        exp_ratio = sp.simplify(l2 / l1)
-                        st.markdown("**2. Ecuación cartesiana implícita de las curvas solución (eliminando $t$):**")
-                        st.latex(
-                            r"y_1(t) = c_1 e^{" + sp.latex(l1) + r"t} \implies y_2 = K \cdot y_1^{" + sp.latex(exp_ratio) + r"}"
-                        )
-                else:
-                    st.markdown("**Análisis por Planos Invariantes en $\\mathbb{R}^3$ (anulando una constante a la vez):**")
-                    planos_info = [
-                        ("c_3 = 0", "y_1 y_2", "⟨v₁, v₂⟩", 0, 1),
-                        ("c_2 = 0", "y_1 y_3", "⟨v₁, v₃⟩", 0, 2),
-                        ("c_1 = 0", "y_2 y_3", "⟨v₂, v₃⟩", 1, 2),
-                    ]
-                    for cond_k, plano_y, gen_v, i_a, i_b in planos_info:
-                        la_i, lb_i = lams_r[i_a], lams_r[i_b]
+            if dim_sys == 2:
+                with st.expander("🗺️ Ver Diagrama de Clasificación Traza–Determinante (tr A vs. det A)", expanded=False):
+                    tr_num = float(sp.N(A_sp.trace()))
+                    det_num = float(sp.N(det_A))
+                    disc_td = tr_num ** 2 - 4.0 * det_num
+                    ctd1, ctd2 = st.columns([1, 1.35])
+                    with ctd1:
                         st.markdown(
-                            f"- **Si ${cond_k}$:** $\\varphi_\\Lambda(t)$ está contenida en el plano coordenado **${plano_y}$** "
-                            f"(y $\\varphi_A(t)$ está contenida en el plano invariante **${gen_v}$**), con valores propios "
-                            f"$\\lambda_{{{i_a+1}}} = {sp.latex(la_i)}$ y $\\lambda_{{{i_b+1}}} = {sp.latex(lb_i)}$."
+                            f"- **Traza:** $\\tau = \\operatorname{{tr}}(A) = {sp.latex(sp.simplify(A_sp.trace()))}$\n"
+                            f"- **Determinante:** $\\det(A) = {sp.latex(det_A)}$\n"
+                            f"- **Discriminante:** $\\Delta = \\tau^2 - 4\\det(A) = {disc_td:.4g}$"
                         )
+                        st.latex(r"\lambda_{1,2} = \frac{\operatorname{tr}(A) \pm \sqrt{\operatorname{tr}(A)^2 - 4\det(A)}}{2}")
+                    with ctd2:
+                        mostrar_figura_segura(_grafica_traza_determinante(tr_num, det_num))
 
-            with t_r_graf:
-                if dim_sys == 2:
-                    cg1, cg2 = st.columns(2)
-                    with cg1:
-                        fig_can = _retrato_2d_real(
-                            sp.eye(2),
-                            lams_r,
-                            xl="y₁",
-                            yl="y₂",
-                            titulo="Plano Canónico ẏ = Λy",
-                            eti_ejes=("Eje y₁", "Eje y₂"),
-                        )
-                        mostrar_figura_segura(fig_can)
-                    with cg2:
-                        fig_ori = _retrato_2d_real(
-                            P_mat,
-                            lams_r,
-                            xl="x₁",
-                            yl="x₂",
-                            titulo="Plano Original ẋ = Ax (x = Py)",
-                            eti_ejes=("⟨v₁⟩", "⟨v₂⟩"),
-                        )
-                        mostrar_figura_segura(fig_ori)
-                else:
-                    st.markdown("##### 1. Retratos de Fase en los 3 Planos Coordenados Invariantes ($c_3=0$, $c_2=0$, $c_1=0$)")
-                    cp1, cp2, cp3 = st.columns(3)
-                    with cp1:
-                        f_p12 = _retrato_2d_real(
-                            sp.eye(2),
-                            (lams_r[0], lams_r[1]),
-                            xl="y₁",
-                            yl="y₂",
-                            titulo="Plano y₁y₂ (c₃ = 0)",
-                            eti_ejes=("y₁", "y₂"),
-                        )
-                        mostrar_figura_segura(f_p12)
-                    with cp2:
-                        f_p13 = _retrato_2d_real(
-                            sp.eye(2),
-                            (lams_r[0], lams_r[2]),
-                            xl="y₁",
-                            yl="y₃",
-                            titulo="Plano y₁y₃ (c₂ = 0)",
-                            eti_ejes=("y₁", "y₃"),
-                        )
-                        mostrar_figura_segura(f_p13)
-                    with cp3:
-                        f_p23 = _retrato_2d_real(
-                            sp.eye(2),
-                            (lams_r[1], lams_r[2]),
-                            xl="y₂",
-                            yl="y₃",
-                            titulo="Plano y₂y₃ (c₁ = 0)",
-                            eti_ejes=("y₂", "y₃"),
-                        )
-                        mostrar_figura_segura(f_p23)
+        # ======================================================================
+        # RAMA A: VALORES PROPIOS REALES (DIAGONALIZACIÓN)
+        # ======================================================================
+        if not tiene_complejos and suma_mg == dim_sys:
+            pares_vp = []
+            for val, mult_a, vects in eigenvects_raw:
+                val_limpio = sp.simplify(sp.re(val)) if val.has(sp.I) else sp.simplify(val)
+                for v_i in vects:
+                    v_re = sp.Matrix([sp.simplify(sp.re(c)) for c in v_i]) if v_i.has(sp.I) else v_i
+                    pares_vp.append((val_limpio, _limpiar_vector_propio(v_re)))
+            pares_vp.sort(key=lambda item: _partes_complejas(item[0])[0], reverse=True)
+
+            lams_r = [p[0] for p in pares_vp]
+            vecs_r = [p[1] for p in pares_vp]
+            P_mat = sp.Matrix.hstack(*vecs_r)
+            P_inv = calcular_con_limite(P_mat.inv, timeout=8)
+            Lambda_mat = sp.diag(*lams_r)
+
+            with st.container(border=True):
+                header_tarjeta("2. Resolución por Cambio de Coordenadas Canónicas y Retratos de Fase")
+                t_r_paso2, t_r_paso3, t_r_paso4, t_r_graf = st.tabs([
+                    "📐 1. Vectores Propios y Cambio P",
+                    "🔄 2. Sistema Canónico ẏ = Λy y Norma ‖φ(t)‖²",
+                    "🔭 3. Comportamiento Asintótico y Curvas Implícitas",
+                    "🎨 4. Retratos de Fase (Canónico y Original)",
+                ])
+
+                with t_r_paso2:
+                    cols_vp = st.columns(dim_sys)
+                    for idx, (lam_i, v_i) in enumerate(pares_vp):
+                        with cols_vp[idx]:
+                            st.markdown(f"**Valor propio $\\lambda_{{{idx+1}}} = {sp.latex(lam_i)}$:**")
+                            M_ker = A_sp - lam_i * sp.eye(dim_sys)
+                            st.latex("(A - (" + sp.latex(lam_i) + ")I) = " + sp.latex(M_ker))
+                            st.latex("v_{" + str(idx + 1) + "} = " + sp.latex(v_i))
 
                     st.divider()
-                    st.markdown("##### 2. Retrato de Fase en $\\mathbb{R}^3$ ($\\dot{x} = Ax$ con Ejes Propios $\\langle v_1 \\rangle, \\langle v_2 \\rangle, \\langle v_3 \\rangle$)")
-                    fig_3d_r = _retrato_3d_real(P_mat, lams_r, titulo="Espacio Original ℝ³ (x = Py)")
-                    mostrar_figura_segura(fig_3d_r)
+                    st.markdown("**Matriz de cambio de coordenadas ($x = Py \\iff y = P^{-1}x$):**")
+                    st.latex(
+                        "P = " + sp.latex(P_mat)
+                        + r", \qquad P^{-1} = " + sp.latex(P_inv)
+                        + r", \qquad \Lambda = P^{-1}AP = " + sp.latex(Lambda_mat)
+                    )
 
-    # ======================================================================
-    # RAMA B: RAÍCES COMPLEJAS (COMPLEJIFICACIÓN Y ECUACIÓN MODELO)
-    # ======================================================================
-    elif tiene_complejos:
-        ev_complejo = None
-        ev_real_3d = None
-        for val, mult_a, vects in eigenvects_raw:
-            if sp.im(val) > 0:
-                ev_complejo = (sp.simplify(val), vects[0])
-            elif sp.im(val) == 0:
-                ev_real_3d = (sp.simplify(val), _limpiar_vector_propio(vects[0]))
+                with t_r_paso3:
+                    cs_sym = [sp.Symbol(f"c_{i+1}", real=True) for i in range(dim_sys)]
+                    phi_y = sp.Matrix([cs_sym[i] * sp.exp(lams_r[i] * t_sym) for i in range(dim_sys)])
+                    phi_x = sp.simplify(P_mat * phi_y)
 
-        if ev_complejo is None:
+                    st.markdown("**1. Sistema desacoplado en coordenadas canónicas $\\dot{y} = \\Lambda y$ y su solución $\\varphi_\\Lambda(t)$:**")
+                    st.latex(r"\dot{y} = " + sp.latex(Lambda_mat) + r"y \implies \varphi_{\Lambda}(t) = " + sp.latex(phi_y))
+
+                    st.markdown("**2. Análisis de la norma al cuadrado $\\|\\varphi_\\Lambda(t)\\|^2$:**")
+                    norma_sq = sum((cs_sym[i] ** 2) * sp.exp(2 * lams_r[i] * t_sym) for i in range(dim_sys))
+                    st.latex(r"\|\varphi_{\Lambda}(t)\|^{2} = " + sp.latex(norma_sq))
+
+                    l_flts = [_partes_complejas(l)[0] for l in lams_r]
+                    tiene_cero = any(abs(l) < 1e-11 for l in l_flts)
+                    no_ceros = [l for l in l_flts if abs(l) >= 1e-11]
+                    if tiene_cero:
+                        if not no_ceros:
+                            desc_deg = "Todos los puntos del espacio son puntos de equilibrio estacionarios ($\\varphi(t) \\equiv \\varphi(0)$)."
+                        elif all(l < 0 for l in no_ceros):
+                            desc_deg = "Las trayectorias convergen en línea recta hacia puntos de equilibrio sobre $\\ker(A)$ cuando $t\\to +\\infty$ (**atractivo no aislado**)."
+                        elif all(l > 0 for l in no_ceros):
+                            desc_deg = "Las trayectorias parten de puntos de equilibrio en $\\ker(A)$ ($t\\to -\\infty$) y se alejan paralelamente sin cota (**repulsor no aislado**)."
+                        else:
+                            desc_deg = "Coexisten direcciones estables, inestables y un subespacio central estacionario $\\ker(A)$."
+                        st.info(
+                            "⚖️ **Sistema Degenerado / No Hiperbólico ($0 \\in \\sigma(A)$):** " + desc_deg
+                        )
+                    elif all(l > 0 for l in l_flts):
+                        st.info(
+                            "📈 **Nodo Repulsor (Fuente):** $\\lim_{t\\to +\\infty} \\|\\varphi(t)\\|^2 = \\infty$ y "
+                            "$\\lim_{t\\to -\\infty} \\|\\varphi(t)\\|^2 = 0$. **Las soluciones nacen en el origen ($t\\to -\\infty$) y se alejan sin cota ($t\\to +\\infty$).**"
+                        )
+                    elif all(l < 0 for l in l_flts):
+                        st.info(
+                            "📉 **Nodo Atractor (Sumidero):** $\\lim_{t\\to +\\infty} \\|\\varphi(t)\\|^2 = 0$ y "
+                            "$\\lim_{t\\to -\\infty} \\|\\varphi(t)\\|^2 = \\infty$. **Las soluciones vienen desde el infinito ($t\\to -\\infty$) y tienden al origen ($t\\to +\\infty$).**"
+                        )
+                    else:
+                        st.info(
+                            "🔀 **Punto Silla (Hiperbólico):** Tanto para $t\\to +\\infty$ como para $t\\to -\\infty$, "
+                            "$\\|\\varphi(t)\\|^2 \\to \\infty$ (salvo sobre las variedades invariantes estables/inestables)."
+                        )
+
+                    st.markdown("**3. Solución general en las coordenadas originales $\\varphi_A(t) = P\\varphi_\\Lambda(t)$:**")
+                    suma_vec_ltx = " + ".join(f"c_{{{i+1}}} e^{{{sp.latex(lams_r[i])}t}} " + sp.latex(vecs_r[i]) for i in range(dim_sys))
+                    st.latex(r"\varphi_A(t) = P\varphi_{\Lambda}(t) = " + suma_vec_ltx + " = " + sp.latex(phi_x))
+
+                with t_r_paso4:
+                    if dim_sys == 2:
+                        l1, l2 = lams_r[0], lams_r[1]
+                        st.markdown("**1. Pendiente de los vectores tangentes en coordenadas canónicas ($m_y = \\dot{y}_2 / \\dot{y}_1$):**")
+                        cociente_y = sp.simplify((l2 * cs_sym[1] * sp.exp(l2 * t_sym)) / (l1 * cs_sym[0] * sp.exp(l1 * t_sym))) if l1 != 0 else sp.oo
+                        st.latex(r"m_y(t) = \frac{\dot{y}_2(t)}{\dot{y}_1(t)} = " + sp.latex(cociente_y))
+
+                        dif_l = _partes_complejas(l2 - l1)[0]
+                        if dif_l > 0:
+                            dom_pos, dom_neg = "v_2", "v_1"
+                            eje_pos, eje_neg = "y_2 (vertical)", "y_1 (horizontal)"
+                        elif dif_l < 0:
+                            dom_pos, dom_neg = "v_1", "v_2"
+                            eje_pos, eje_neg = "y_1 (horizontal)", "y_2 (vertical)"
+                        else:
+                            dom_pos = dom_neg = "todo rayo"
+                            eje_pos = eje_neg = "rectas por el origen"
+
+                        st.markdown(
+                            f"* **Cuando $t \\to +\\infty$:** domina el término asociado a $\\max(\\lambda_1, \\lambda_2)$. "
+                            f"En el plano canónico las trayectorias se alinean con el eje **${eje_pos}$**, y en el plano original tienden paralelamente al subespacio propio **$\\langle {dom_pos} \\rangle$**.\n"
+                            f"* **Cuando $t \\to -\\infty$:** domina el término asociado a $\\min(\\lambda_1, \\lambda_2)$. "
+                            f"En el plano canónico las trayectorias son tangentes al eje **${eje_neg}$**, y en el plano original son tangentes al subespacio propio **$\\langle {dom_neg} \\rangle$**."
+                        )
+
+                        if l1 != 0 and l2 != 0:
+                            exp_ratio = sp.simplify(l2 / l1)
+                            st.markdown("**2. Ecuación cartesiana implícita de las curvas solución (eliminando $t$):**")
+                            st.latex(
+                                r"y_1(t) = c_1 e^{" + sp.latex(l1) + r"t} \implies y_2 = K \cdot |y_1|^{" + sp.latex(exp_ratio) + r"}"
+                            )
+                        elif l1 == 0 and l2 == 0:
+                            st.markdown("**2. Curvas solución:** Cada punto $(y_1, y_2) = (c_1, c_2)$ permanece fijo.")
+                        elif l1 == 0:
+                            st.markdown("**2. Ecuación cartesiana de las semirrectas solución:** $y_1 = c_1 \\;(\\text{constante})$.")
+                        else:
+                            st.markdown("**2. Ecuación cartesiana de las semirrectas solución:** $y_2 = c_2 \\;(\\text{constante})$.")
+                    else:
+                        st.markdown("**Análisis por Planos Invariantes en $\\mathbb{R}^3$ (anulando una constante a la vez):**")
+                        planos_info = [
+                            ("c_3 = 0", "y_1 y_2", "⟨v₁, v₂⟩", 0, 1),
+                            ("c_2 = 0", "y_1 y_3", "⟨v₁, v₃⟩", 0, 2),
+                            ("c_1 = 0", "y_2 y_3", "⟨v₂, v₃⟩", 1, 2),
+                        ]
+                        for cond_k, plano_y, gen_v, i_a, i_b in planos_info:
+                            la_i, lb_i = lams_r[i_a], lams_r[i_b]
+                            st.markdown(
+                                f"- **Si ${cond_k}$:** $\\varphi_\\Lambda(t)$ está contenida en el plano coordenado **${plano_y}$** "
+                                f"(y $\\varphi_A(t)$ está contenida en el plano invariante **${gen_v}$**), con valores propios "
+                                f"$\\lambda_{{{i_a+1}}} = {sp.latex(la_i)}$ y $\\lambda_{{{i_b+1}}} = {sp.latex(lb_i)}$."
+                            )
+
+                with t_r_graf:
+                    if dim_sys == 2:
+                        cg1, cg2 = st.columns(2)
+                        with cg1:
+                            fig_can = _retrato_2d_real(
+                                sp.eye(2),
+                                lams_r,
+                                xl="y₁",
+                                yl="y₂",
+                                titulo="Plano Canónico ẏ = Λy",
+                                eti_ejes=("Eje y₁", "Eje y₂"),
+                            )
+                            mostrar_figura_segura(fig_can)
+                        with cg2:
+                            fig_ori = _retrato_2d_real(
+                                P_mat,
+                                lams_r,
+                                xl="x₁",
+                                yl="x₂",
+                                titulo="Plano Original ẋ = Ax (x = Py)",
+                                eti_ejes=("⟨v₁⟩", "⟨v₂⟩"),
+                            )
+                            mostrar_figura_segura(fig_ori)
+                    else:
+                        st.markdown("##### 1. Retratos de Fase en los 3 Planos Coordenados Invariantes ($c_3=0$, $c_2=0$, $c_1=0$)")
+                        cp1, cp2, cp3 = st.columns(3)
+                        with cp1:
+                            f_p12 = _retrato_2d_real(
+                                sp.eye(2),
+                                (lams_r[0], lams_r[1]),
+                                xl="y₁",
+                                yl="y₂",
+                                titulo="Plano y₁y₂ (c₃ = 0)",
+                                eti_ejes=("y₁", "y₂"),
+                            )
+                            mostrar_figura_segura(f_p12)
+                        with cp2:
+                            f_p13 = _retrato_2d_real(
+                                sp.eye(2),
+                                (lams_r[0], lams_r[2]),
+                                xl="y₁",
+                                yl="y₃",
+                                titulo="Plano y₁y₃ (c₂ = 0)",
+                                eti_ejes=("y₁", "y₃"),
+                            )
+                            mostrar_figura_segura(f_p13)
+                        with cp3:
+                            f_p23 = _retrato_2d_real(
+                                sp.eye(2),
+                                (lams_r[1], lams_r[2]),
+                                xl="y₂",
+                                yl="y₃",
+                                titulo="Plano y₂y₃ (c₁ = 0)",
+                                eti_ejes=("y₂", "y₃"),
+                            )
+                            mostrar_figura_segura(f_p23)
+
+                        st.divider()
+                        st.markdown("##### 2. Retrato de Fase en $\\mathbb{R}^3$ ($\\dot{x} = Ax$ con Ejes Propios $\\langle v_1 \\rangle, \\langle v_2 \\rangle, \\langle v_3 \\rangle$)")
+                        fig_3d_r = _retrato_3d_real(P_mat, lams_r, titulo="Espacio Original ℝ³ (x = Py)")
+                        mostrar_figura_segura(fig_3d_r)
+
+        # ======================================================================
+        # RAMA B: RAÍCES COMPLEJAS (COMPLEJIFICACIÓN Y ECUACIÓN MODELO)
+        # ======================================================================
+        elif tiene_complejos:
+            ev_complejo = None
+            ev_real_3d = None
             for val, mult_a, vects in eigenvects_raw:
-                if sp.im(val) != 0:
-                    ev_complejo = (sp.simplify(sp.conjugate(val)), vects[0].conjugate())
-                    break
+                re_v, im_v = _partes_complejas(val)
+                if im_v > 0:
+                    ev_complejo = (sp.simplify(val), vects[0])
+                elif im_v == 0.0:
+                    v_re = sp.Matrix([sp.simplify(sp.re(c)) for c in vects[0]]) if vects[0].has(sp.I) else vects[0]
+                    val_re = sp.simplify(sp.re(val)) if val.has(sp.I) else sp.simplify(val)
+                    ev_real_3d = (val_re, _limpiar_vector_propio(v_re))
 
-        lam_c, w1_raw = ev_complejo
-        a_re = sp.simplify(sp.re(lam_c))
-        b_im = sp.simplify(sp.im(lam_c))
-        w1_vec = _limpiar_vector_propio(w1_raw)
-        w2_vec = sp.simplify(w1_vec.conjugate())
+            if ev_complejo is None:
+                for val, mult_a, vects in eigenvects_raw:
+                    if _partes_complejas(val)[1] != 0.0:
+                        ev_complejo = (sp.simplify(sp.conjugate(val)), vects[0].conjugate())
+                        break
 
-        u1_vec = sp.Matrix([sp.simplify(sp.re(e)) for e in w1_vec])
-        v1_vec = sp.Matrix([sp.simplify(sp.im(e)) for e in w1_vec])
+            lam_c, w1_raw = ev_complejo
+            a_re = sp.simplify(sp.re(lam_c))
+            b_im = sp.simplify(sp.im(lam_c))
+            w1_vec = _limpiar_vector_propio(w1_raw)
+            w2_vec = sp.simplify(w1_vec.conjugate())
 
-        if dim_sys == 2:
-            Pc_mat = sp.Matrix.hstack(w1_vec, w2_vec)
-            Q_real = sp.Matrix.hstack(v1_vec, u1_vec)
-        else:
-            lam3_r, w3_vec = ev_real_3d
-            Pc_mat = sp.Matrix.hstack(w1_vec, w2_vec, w3_vec)
-            Q_real = sp.Matrix.hstack(v1_vec, u1_vec, w3_vec)
+            u1_vec = sp.Matrix([sp.simplify(sp.re(e)) for e in w1_vec])
+            v1_vec = sp.Matrix([sp.simplify(sp.im(e)) for e in w1_vec])
 
-        Q_inv = calcular_con_limite(Q_real.inv, timeout=8)
-        Lambda_modelo = sp.simplify(Q_inv * A_sp * Q_real)
-        det_Q = sp.simplify(Q_real.det())
+            if dim_sys == 2:
+                Pc_mat = sp.Matrix.hstack(w1_vec, w2_vec)
+                Q_real = sp.Matrix.hstack(v1_vec, u1_vec)
+            else:
+                if ev_real_3d is None:
+                    raise ValueError("No se pudo aislar el subespacio propio real en ℝ³.")
+                lam3_r, w3_vec = ev_real_3d
+                Pc_mat = sp.Matrix.hstack(w1_vec, w2_vec, w3_vec)
+                Q_real = sp.Matrix.hstack(v1_vec, u1_vec, w3_vec)
 
-        with st.container(border=True):
-            header_tarjeta("2. Resolución por Complejificación, Ecuación Modelo y Retratos de Fase")
-            t_c1, t_c2, t_c3, t_c4 = st.tabs([
-                "🔢 1. Complejificación (ẋ_c = A_c x_c) y Matriz P_c",
-                "🪞 2. Condición de Realidad (x_c = x̄_c)",
-                "🧭 3. Matriz Real Q y Ecuación Modelo (ż = Λz)",
-                "🎨 4. Retratos de Fase (Plano Invariante, Espacio z y Espacio Original x)",
-            ])
+            Q_inv = calcular_con_limite(Q_real.inv, timeout=8)
+            Lambda_modelo = calcular_con_limite(sp.simplify, args=(Q_inv * A_sp * Q_real,), timeout=8)
+            det_Q = sp.simplify(Q_real.det())
 
-            with t_c1:
-                st.markdown("**1. Vectores propios de la complejificación $\\dot{x}_c = A_c x_c$:**")
-                st.latex(
-                    "w_1 = " + sp.latex(w1_vec) + " = " + sp.latex(u1_vec) + " + i" + sp.latex(v1_vec)
-                    + r", \qquad w_2 = \overline{w_1} = " + sp.latex(w2_vec)
-                )
-                if dim_sys == 3:
-                    st.latex(r"\text{Para } \lambda_3 = " + sp.latex(ev_real_3d[0]) + r": \quad w_3 = " + sp.latex(ev_real_3d[1]))
+            with st.container(border=True):
+                header_tarjeta("2. Resolución por Complejificación, Ecuación Modelo y Retratos de Fase")
+                t_c1, t_c2, t_c3, t_c4 = st.tabs([
+                    "🔢 1. Complejificación (ẋ_c = A_c x_c) y Matriz P_c",
+                    "🪞 2. Condición de Realidad (x_c = x̄_c)",
+                    "🧭 3. Matriz Real Q y Ecuación Modelo (ż = Λz)",
+                    "🎨 4. Retratos de Fase (Plano Invariante, Espacio z y Espacio Original x)",
+                ])
 
-                st.markdown("**2. Cambio de coordenadas complejo $P_c$ ($x_c = P_c y_c$) y solución de $\\dot{y}_c = \\Lambda_c y_c$:**")
-                Lambda_c_diag = sp.diag(lam_c, sp.conjugate(lam_c)) if dim_sys == 2 else sp.diag(lam_c, sp.conjugate(lam_c), ev_real_3d[0])
-                st.latex("P_c = " + sp.latex(Pc_mat) + r", \qquad \Lambda_c = P_c^{-1} A_c P_c = " + sp.latex(Lambda_c_diag))
-                if dim_sys == 2:
+                with t_c1:
+                    st.markdown("**1. Vectores propios de la complejificación $\\dot{x}_c = A_c x_c$:**")
                     st.latex(
-                        r"y_c(t) = \begin{pmatrix} c_1 e^{(" + sp.latex(lam_c) + r")t} \\ c_2 e^{(" + sp.latex(sp.conjugate(lam_c))
-                        + r")t} \end{pmatrix} \implies x_c(t) = c_1 e^{(" + sp.latex(lam_c) + r")t} w_1 + c_2 e^{(" + sp.latex(sp.conjugate(lam_c)) + r")t} \overline{w_1}"
+                        "w_1 = " + sp.latex(w1_vec) + " = " + sp.latex(u1_vec) + " + i" + sp.latex(v1_vec)
+                        + r", \qquad w_2 = \overline{w_1} = " + sp.latex(w2_vec)
                     )
-                else:
+                    if dim_sys == 3:
+                        st.latex(r"\text{Para } \lambda_3 = " + sp.latex(ev_real_3d[0]) + r": \quad w_3 = " + sp.latex(ev_real_3d[1]))
+
+                    st.markdown("**2. Cambio de coordenadas complejo $P_c$ ($x_c = P_c y_c$) y solución de $\\dot{y}_c = \\Lambda_c y_c$:**")
+                    Lambda_c_diag = sp.diag(lam_c, sp.conjugate(lam_c)) if dim_sys == 2 else sp.diag(lam_c, sp.conjugate(lam_c), ev_real_3d[0])
+                    st.latex("P_c = " + sp.latex(Pc_mat) + r", \qquad \Lambda_c = P_c^{-1} A_c P_c = " + sp.latex(Lambda_c_diag))
+                    if dim_sys == 2:
+                        st.latex(
+                            r"y_c(t) = \begin{pmatrix} c_1 e^{(" + sp.latex(lam_c) + r")t} \\ c_2 e^{(" + sp.latex(sp.conjugate(lam_c))
+                            + r")t} \end{pmatrix} \implies x_c(t) = c_1 e^{(" + sp.latex(lam_c) + r")t} w_1 + c_2 e^{(" + sp.latex(sp.conjugate(lam_c)) + r")t} \overline{w_1}"
+                        )
+                    else:
+                        st.latex(
+                            r"x_c(t) = c_1 e^{(" + sp.latex(lam_c) + r")t} w_1 + c_2 e^{(" + sp.latex(sp.conjugate(lam_c))
+                            + r")t} \overline{w_1} + c_3 e^{" + sp.latex(ev_real_3d[0]) + r"t} w_3"
+                        )
+
+                with t_c2:
+                    st.markdown("**Condición para obtener soluciones reales ($x_c(t) = \\overline{x_c(t)}$ $\\forall t \\in \\mathbb{R}$):**")
+                    st.markdown(
+                        "Dado que $w_2 = \\overline{w_1}$ y $\\lambda_2 = \\overline{\\lambda_1}$, la solución $x_c(t)$ pertenece a $\\mathbb{R}^n$ "
+                        "si y solo si **$c_2 = \\overline{c_1}$** (y $c_3 \\in \\mathbb{R}$ en $\\mathbb{R}^3$). "
+                        "Aplicando $z + \\overline{z} = 2\\operatorname{Re}(z)$ y la fórmula de Euler $e^{(a+bi)t} = e^{at}(\\cos bt + i\\sin bt)$:"
+                    )
                     st.latex(
-                        r"x_c(t) = c_1 e^{(" + sp.latex(lam_c) + r")t} w_1 + c_2 e^{(" + sp.latex(sp.conjugate(lam_c))
-                        + r")t} \overline{w_1} + c_3 e^{" + sp.latex(ev_real_3d[0]) + r"t} w_3"
+                        r"x(t) = 2\operatorname{Re}\left(c_1 e^{(" + sp.latex(a_re) + " + " + sp.latex(b_im) + r"i)t} (u_1 + i v_1)\right)"
+                        + (r" + c_3 e^{" + sp.latex(ev_real_3d[0]) + r"t} w_3" if dim_sys == 3 else "")
+                    )
+                    st.latex(
+                        r"u_1 = \operatorname{Re}(w_1) = " + sp.latex(u1_vec)
+                        + r", \qquad v_1 = \operatorname{Im}(w_1) = " + sp.latex(v1_vec)
                     )
 
-            with t_c2:
-                st.markdown("**Condición para obtener soluciones reales ($x_c(t) = \\overline{x_c(t)}$ $\\forall t \\in \\mathbb{R}$):**")
-                st.markdown(
-                    "Dado que $w_2 = \\overline{w_1}$ y $\\lambda_2 = \\overline{\\lambda_1}$, la solución $x_c(t)$ pertenece a $\\mathbb{R}^n$ "
-                    "si y solo si **$c_2 = \\overline{c_1}$** (y $c_3 \\in \\mathbb{R}$ en $\\mathbb{R}^3$). "
-                    "Aplicando $z + \\overline{z} = 2\\operatorname{Re}(z)$ y la fórmula de Euler $e^{(a+bi)t} = e^{at}(\\cos bt + i\\sin bt)$:"
-                )
-                st.latex(
-                    r"x(t) = 2\operatorname{Re}\left(c_1 e^{(" + sp.latex(a_re) + " + " + sp.latex(b_im) + r"i)t} (u_1 + i v_1)\right)"
-                    + (r" + c_3 e^{" + sp.latex(ev_real_3d[0]) + r"t} w_3" if dim_sys == 3 else "")
-                )
-                st.latex(
-                    r"u_1 = \operatorname{Re}(w_1) = " + sp.latex(u1_vec)
-                    + r", \qquad v_1 = \operatorname{Im}(w_1) = " + sp.latex(v1_vec)
-                )
-
-            with t_c3:
-                st.markdown("**Matriz real de cambio de coordenadas $Q$ hacia la Ecuación Diferencial Modelo ($x = Qz \\iff z = Q^{-1}x$):**")
-                st.latex(
-                    "Q = " + sp.latex(Q_real) + r", \qquad Q^{-1} = " + sp.latex(Q_inv)
-                    + r", \qquad \Lambda = Q^{-1}AQ = " + sp.latex(Lambda_modelo)
-                )
-
-                st.markdown("**Solución de la Ecuación Modelo $\\dot{z} = \\Lambda z$ ($\dot{r} = ar, \\; \\dot{\\theta} = b$) y Regreso $x(t) = Qz(t)$:**")
-                exp_a_ltx = "e^{" + sp.latex(a_re) + "t}" if a_re != 0 else "1"
-                if dim_sys == 2:
-                    mat_rot_ltx = (
-                        r"\begin{pmatrix} " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) & -" + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) \\ "
-                        + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) & " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) \end{pmatrix}"
+                with t_c3:
+                    st.markdown("**Matriz real de cambio de coordenadas $Q$ hacia la Ecuación Diferencial Modelo ($x = Qz \\iff z = Q^{-1}x$):**")
+                    st.latex(
+                        "Q = " + sp.latex(Q_real) + r", \qquad Q^{-1} = " + sp.latex(Q_inv)
+                        + r", \qquad \Lambda = Q^{-1}AQ = " + sp.latex(Lambda_modelo)
                     )
-                    st.latex(r"\xi(t) = " + mat_rot_ltx + r"\begin{pmatrix} k_1 \\ k_2 \end{pmatrix}, \qquad x(t) = Q\,\xi(t)")
-                    giro_ori = "antihorario (se mantiene el sentido porque det(Q) > 0)" if float(sp.N(det_Q)) > 0 else "horario (se invierte el sentido porque det(Q) < 0)"
-                    st.info(
-                        f"**Sentido de giro y curvas guía:** $\\det(Q) = {sp.latex(det_Q)}$. "
-                        f"En el plano modelo $\\xi$ las trayectorias giran en sentido antihorario ($b > 0$); al aplicar $Q$, en el plano original $x$ el giro es **{giro_ori}**. "
-                        "Las circunferencias guía $\\xi_1^2 + \\xi_2^2 = r^2$ se transforman en las elipses inclinadas $\\|Q^{-1}x\\|^2 = r^2$."
-                    )
-                else:
-                    mat_rot_3d = (
-                        r"\begin{pmatrix} " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) & -" + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) & 0 \\ "
-                        + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) & " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) & 0 \\ "
-                        + r"0 & 0 & e^{" + sp.latex(ev_real_3d[0]) + r"t} \end{pmatrix}"
-                    )
-                    st.latex(r"z(t) = " + mat_rot_3d + r"\begin{pmatrix} k_1 \\ k_2 \\ k_3 \end{pmatrix}, \qquad x(t) = Q\,z(t)")
 
-            with t_c4:
-                a_flt = float(sp.N(a_re))
-                b_flt = float(sp.N(b_im))
-                if dim_sys == 2:
-                    cg1, cg2 = st.columns(2)
-                    with cg1:
-                        fig_mod = _retrato_2d_complejo(
-                            a_flt,
-                            b_flt,
-                            Q_mat=None,
-                            xl="ξ₁",
-                            yl="ξ₂",
-                            titulo=f"Plano Modelo ξ̇ = Λξ (a={a_flt:g}, b={b_flt:g})",
+                    st.markdown(r"**Solución de la Ecuación Modelo $\dot{z} = \Lambda z$ ($\dot{r} = ar, \; \dot{\theta} = b$) y Regreso $x(t) = Qz(t)$:**")
+                    exp_a_ltx = "e^{" + sp.latex(a_re) + "t}" if a_re != 0 else "1"
+                    if dim_sys == 2:
+                        mat_rot_ltx = (
+                            r"\begin{pmatrix} " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) & -" + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) \\ "
+                            + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) & " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) \end{pmatrix}"
                         )
-                        mostrar_figura_segura(fig_mod)
-                    with cg2:
-                        fig_ori_c = _retrato_2d_complejo(
-                            a_flt,
-                            b_flt,
-                            Q_mat=Q_real,
-                            xl="x₁",
-                            yl="x₂",
-                            titulo="Plano Original ẋ = Ax (x = Qξ con elipses guía)",
+                        st.latex(r"\xi(t) = " + mat_rot_ltx + r"\begin{pmatrix} k_1 \\ k_2 \end{pmatrix}, \qquad x(t) = Q\,\xi(t)")
+                        giro_ori = "antihorario (se mantiene el sentido porque det(Q) > 0)" if float(sp.N(det_Q)) > 0 else "horario (se invierte el sentido porque det(Q) < 0)"
+                        st.info(
+                            f"**Sentido de giro y curvas guía:** $\\det(Q) = {sp.latex(det_Q)}$. "
+                            f"En el plano modelo $\\xi$ las trayectorias giran en sentido antihorario ($b > 0$); al aplicar $Q$, en el plano original $x$ el giro es **{giro_ori}**. "
+                            "Las circunferencias guía $\\xi_1^2 + \\xi_2^2 = r^2$ se transforman en las elipses inclinadas $\\|Q^{-1}x\\|^2 = r^2$."
                         )
-                        mostrar_figura_segura(fig_ori_c)
-                else:
-                    l3_flt = float(sp.N(ev_real_3d[0]))
-                    st.markdown("##### 1. Plano Invariante $z_3 = 0$ (2D) y Retrato de las Fases para $z$ ($\dot{z} = \\Lambda z$ en $\\mathbb{R}^3$)")
-                    cg1, cg2 = st.columns(2)
-                    with cg1:
-                        fig_z3_0 = _retrato_2d_complejo(
-                            a_flt,
-                            b_flt,
-                            Q_mat=None,
-                            xl="z₁",
-                            yl="z₂",
-                            titulo="Plano Invariante z₃ = 0 (en ℝ²)",
+                    else:
+                        mat_rot_3d = (
+                            r"\begin{pmatrix} " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) & -" + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) & 0 \\ "
+                            + exp_a_ltx + r"\sin(" + sp.latex(b_im) + r"t) & " + exp_a_ltx + r"\cos(" + sp.latex(b_im) + r"t) & 0 \\ "
+                            + r"0 & 0 & e^{" + sp.latex(ev_real_3d[0]) + r"t} \end{pmatrix}"
                         )
-                        mostrar_figura_segura(fig_z3_0)
-                    with cg2:
-                        fig_3d_z = _retrato_3d_resorte_complejo(
+                        st.latex(r"z(t) = " + mat_rot_3d + r"\begin{pmatrix} k_1 \\ k_2 \\ k_3 \end{pmatrix}, \qquad x(t) = Q\,z(t)")
+
+                with t_c4:
+                    a_flt = float(sp.N(a_re))
+                    b_flt = float(sp.N(b_im))
+                    if dim_sys == 2:
+                        cg1, cg2 = st.columns(2)
+                        with cg1:
+                            fig_mod = _retrato_2d_complejo(
+                                a_flt,
+                                b_flt,
+                                Q_mat=None,
+                                xl="ξ₁",
+                                yl="ξ₂",
+                                titulo=f"Plano Modelo ξ̇ = Λξ (a={a_flt:g}, b={b_flt:g})",
+                            )
+                            mostrar_figura_segura(fig_mod)
+                        with cg2:
+                            fig_ori_c = _retrato_2d_complejo(
+                                a_flt,
+                                b_flt,
+                                Q_mat=Q_real,
+                                xl="x₁",
+                                yl="x₂",
+                                titulo="Plano Original ẋ = Ax (x = Qξ con elipses guía)",
+                            )
+                            mostrar_figura_segura(fig_ori_c)
+                    else:
+                        l3_flt = float(sp.N(ev_real_3d[0]))
+                        st.markdown(r"##### 1. Plano Invariante $z_3 = 0$ (2D) y Retrato de las Fases para $z$ ($\dot{z} = \Lambda z$ en $\mathbb{R}^3$)")
+                        cg1, cg2 = st.columns(2)
+                        with cg1:
+                            fig_z3_0 = _retrato_2d_complejo(
+                                a_flt,
+                                b_flt,
+                                Q_mat=None,
+                                xl="z₁",
+                                yl="z₂",
+                                titulo="Plano Invariante z₃ = 0 (en ℝ²)",
+                            )
+                            mostrar_figura_segura(fig_z3_0)
+                        with cg2:
+                            fig_3d_z = _retrato_3d_resorte_complejo(
+                                a_flt,
+                                b_flt,
+                                l3_flt,
+                                Q_mat=None,
+                                titulo="Retrato de las Fases para z (ż = Λz en ℝ³)",
+                            )
+                            mostrar_figura_segura(fig_3d_z)
+
+                        st.divider()
+                        st.markdown(r"##### 2. Retrato de las Fases para la Ecuación Original $x = Qz$ ($\dot{x} = Ax$ en $\mathbb{R}^3$)")
+                        fig_3d_x = _retrato_3d_resorte_complejo(
                             a_flt,
                             b_flt,
                             l3_flt,
-                            Q_mat=None,
-                            titulo="Retrato de las Fases para z (ż = Λz en ℝ³)",
+                            Q_mat=Q_real,
+                            titulo="Espacio Original ℝ³ (x = Qz: Resorte alrededor de ⟨w₃⟩ y plano ⟨u₁, v₁⟩)",
                         )
-                        mostrar_figura_segura(fig_3d_z)
+                        mostrar_figura_segura(fig_3d_x)
 
-                    st.divider()
-                    st.markdown("##### 2. Retrato de las Fases para la Ecuación Original $x = Qz$ ($\dot{x} = Ax$ en $\\mathbb{R}^3$)")
-                    fig_3d_x = _retrato_3d_resorte_complejo(
-                        a_flt,
-                        b_flt,
-                        l3_flt,
-                        Q_mat=Q_real,
-                        titulo="Espacio Original ℝ³ (x = Qz: Resorte alrededor de ⟨w₃⟩ y plano ⟨u₁, v₁⟩)",
-                    )
-                    mostrar_figura_segura(fig_3d_x)
-
-    # ======================================================================
-    # RAMA C: CASO NO DIAGONALIZABLE (FORMA DE JORDAN)
-    # ======================================================================
-    else:
-        with st.container(border=True):
-            header_tarjeta("2. Sistema No Diagonalizable (Forma Canónica de Jordan)")
-            st.warning("La multiplicidad geométrica es menor que la algebraica; las soluciones contienen términos seculares $t e^{\\lambda t}$.")
-            P_jord, J_mat = calcular_con_limite(A_sp.jordan_form, timeout=8)
-            st.latex("P = " + sp.latex(P_jord) + r", \qquad J = P^{-1}AP = " + sp.latex(J_mat))
-            exp_At = sp.simplify(P_jord * sp.exp(J_mat * t_sym) * P_jord.inv())
-            st.markdown("**Matriz Exponencial Fundamental $e^{At}$:**")
-            imprimir_matriz_simbolica(exp_At)
+        # ======================================================================
+        # RAMA C: CASO NO DIAGONALIZABLE (FORMA DE JORDAN)
+        # ======================================================================
+        else:
+            with st.container(border=True):
+                header_tarjeta("2. Sistema No Diagonalizable (Forma Canónica de Jordan)")
+                st.warning("La multiplicidad geométrica es menor que la algebraica; las soluciones contienen términos seculares $t e^{\\lambda t}$.")
+                P_jord, J_mat = calcular_con_limite(A_sp.jordan_form, timeout=8)
+                st.latex("P = " + sp.latex(P_jord) + r", \qquad J = P^{-1}AP = " + sp.latex(J_mat))
+                P_jord_inv = calcular_con_limite(P_jord.inv, timeout=8)
+                exp_At = calcular_con_limite(lambda: sp.simplify(P_jord * sp.exp(J_mat * t_sym) * P_jord_inv), timeout=10)
+                st.markdown("**Matriz Exponencial Fundamental $e^{At}$:**")
+                imprimir_matriz_simbolica(exp_At)
+    except TimeoutError:
+        st.error("⏱️ El cálculo espectral o exponencial de la matriz excedió el tiempo límite de seguridad.")
+    except Exception as e:
+        st.error("⛔ Error durante el análisis espectral del sistema lineal: " + str(e))
 
 
 # ==============================================================================
@@ -968,7 +1052,11 @@ with tab_edo1:
                         st.info("**Clasificación:** `" + ", ".join(tipos_edo[:3]) + "`")
                     sol_gen = calcular_con_limite(sp.dsolve, args=(eq_diff1, y_fn), timeout=8)
                     st.markdown("**Solución General:**")
-                    st.latex(sp.latex(sol_gen))
+                    if isinstance(sol_gen, (list, tuple)):
+                        for sg_i in sol_gen:
+                            st.latex(sp.latex(sg_i))
+                    else:
+                        st.latex(sp.latex(sol_gen))
 
                     sol_pvi_expr = None
                     if usar_pvi:
@@ -979,9 +1067,15 @@ with tab_edo1:
                             timeout=8,
                         )
                         st.markdown(f"**Solución Particular para $y({x0_e1:g}) = {y0_e1:g}$:**")
-                        st.latex(sp.latex(sol_pvi))
-                        if isinstance(sol_pvi, sp.Eq) and sol_pvi.lhs == y_fn:
-                            sol_pvi_expr = sol_pvi.rhs
+                        if isinstance(sol_pvi, (list, tuple)):
+                            for sp_i in sol_pvi:
+                                st.latex(sp.latex(sp_i))
+                                if sol_pvi_expr is None and isinstance(sp_i, sp.Eq) and sp_i.lhs == y_fn:
+                                    sol_pvi_expr = sp_i.rhs
+                        else:
+                            st.latex(sp.latex(sol_pvi))
+                            if isinstance(sol_pvi, sp.Eq) and sol_pvi.lhs == y_fn:
+                                sol_pvi_expr = sol_pvi.rhs
                 except Exception as e:
                     st.warning("No se encontró solución cerrada elemental; se grafica el campo de direcciones. (" + str(e) + ")")
                     sol_pvi_expr = None
@@ -989,9 +1083,10 @@ with tab_edo1:
         with c_e2:
             with st.container(border=True):
                 header_tarjeta("Campo de Direcciones y Curva Solución")
-                fig_d, ax_d = _lienzo_fase_2d(lim=4.5, xlabel="x", ylabel="y", titulo="Campo de Pendientes dy/dx = f(x, y)")
-                xg = np.linspace(-4.2, 4.2, 19)
-                yg = np.linspace(-4.2, 4.2, 19)
+                lim_d = max(4.5, abs(float(x0_e1)) * 1.3 + 1.0, abs(float(y0_e1)) * 1.3 + 1.0) if usar_pvi else 4.5
+                fig_d, ax_d = _lienzo_fase_2d(lim=lim_d, xlabel="x", ylabel="y", titulo="Campo de Pendientes dy/dx = f(x, y)")
+                xg = np.linspace(-lim_d * 0.93, lim_d * 0.93, 19)
+                yg = np.linspace(-lim_d * 0.93, lim_d * 0.93, 19)
                 Xg, Yg = np.meshgrid(xg, yg)
                 try:
                     f_num = sp.lambdify((x_s, y_s), f_sub, "numpy")
@@ -1007,11 +1102,14 @@ with tab_edo1:
                 if usar_pvi and sol_pvi_expr is not None:
                     try:
                         y_pvi_fn = sp.lambdify(x_s, sol_pvi_expr, "numpy")
-                        xs_c = np.linspace(-4.3, 4.3, 350)
+                        xs_c = np.linspace(-lim_d * 0.96, lim_d * 0.96, 500)
                         with np.errstate(all="ignore"):
-                            ys_c = np.asarray(y_pvi_fn(xs_c), dtype=float)
-                        mask_c = np.isfinite(ys_c) & (np.abs(ys_c) <= 4.4)
-                        ax_d.plot(xs_c[mask_c], ys_c[mask_c], color=AZUL, lw=2.6, label=f"Solución PVI y({x0_e1:g})={y0_e1:g}", zorder=6)
+                            ys_c = np.broadcast_to(np.asarray(y_pvi_fn(xs_c), dtype=float), xs_c.shape).copy()
+                        ys_c[~np.isfinite(ys_c) | (np.abs(ys_c) > lim_d * 0.98)] = np.nan
+                        saltos = np.where(np.abs(np.diff(ys_c)) > lim_d * 0.75)[0]
+                        if len(saltos):
+                            ys_c[saltos + 1] = np.nan
+                        ax_d.plot(xs_c, ys_c, color=AZUL, lw=2.6, label=f"Solución PVI y({x0_e1:g})={y0_e1:g}", zorder=6)
                         ax_d.plot([x0_e1], [y0_e1], "o", color=ROJO, ms=7.5, zorder=7)
                         ax_d.legend(loc="upper right", fontsize=8.5)
                     except Exception:
@@ -1047,7 +1145,9 @@ with tab_edo2:
             elif lat_g_o2:
                 try:
                     g_raw = latex_a_sympy(lat_g_o2)
-                    if isinstance(g_raw, sp.Expr):
+                    if not isinstance(g_raw, sp.Expr):
+                        st.error("Escribe únicamente la expresión del término forzante g(t), sin signo '='.")
+                    else:
                         t_s = sp.Symbol("t", real=True)
                         y_f = sp.Function("y")(t_s)
                         g_expr = g_raw.subs({s: t_s for s in g_raw.free_symbols if s.name in ("t", "x")})
@@ -1058,11 +1158,24 @@ with tab_edo2:
                             g_expr,
                         )
                         disc_o2 = b_o2**2 - 4 * a_o2 * c_o2
-                        reg_osc = (
-                            "Subamortiguado (Raíces complejas conjugadas)" if disc_o2 < -1e-9
-                            else "Críticamente amortiguado (Raíz real repetida)" if abs(disc_o2) <= 1e-9
-                            else "Sobreamortiguado (Dos raíces reales distintas)"
-                        )
+                        razon_ba = b_o2 / a_o2
+                        razon_ca = c_o2 / a_o2
+                        if razon_ca <= 0:
+                            reg_osc = "Inestable no oscilatorio (c/a ≤ 0: raíces reales de signo opuesto o nula)"
+                        elif abs(razon_ba) <= 1e-9:
+                            reg_osc = "Armónico simple no amortiguado (b = 0: oscilación periódica pura)"
+                        elif razon_ba < 0:
+                            reg_osc = (
+                                "Inestable oscilatorio / Antiamortiguado (b/a < 0, Δ < 0: amplitud creciente)"
+                                if disc_o2 < -1e-9
+                                else "Inestable exponencial (b/a < 0, Δ ≥ 0: divergencia monótona)"
+                            )
+                        else:
+                            reg_osc = (
+                                "Subamortiguado estable (Raíces complejas conjugadas con Re < 0)" if disc_o2 < -1e-9
+                                else "Críticamente amortiguado (Raíz real negativa repetida)" if abs(disc_o2) <= 1e-9
+                                else "Sobreamortiguado estable (Dos raíces reales negativas distintas)"
+                            )
                         st.markdown("**Ecuación planteada:**")
                         st.latex(sp.latex(eq_o2))
                         st.info(f"**Discriminante $\\Delta = b^2 - 4ac = {disc_o2:.3f}$:** {reg_osc}")
@@ -1071,6 +1184,10 @@ with tab_edo2:
                         st.latex(sp.latex(sol_o2))
                 except (ErrorLatex, ErrorNoSoportado) as e:
                     st.error("Error en g(t): " + str(e))
+                except TimeoutError:
+                    st.warning("⏱️ La integración simbólica de la EDO excedió el tiempo límite.")
+                except Exception as e:
+                    st.error("No se pudo obtener solución cerrada para g(t): " + str(e))
 
     with c_l2:
         with st.container(border=True):
@@ -1096,13 +1213,20 @@ with tab_edo2:
                 if lat_f_lap:
                     try:
                         f_l = latex_a_sympy(lat_f_lap)
-                        if isinstance(f_l, sp.Expr):
+                        if not isinstance(f_l, sp.Expr):
+                            st.error("Escribe una expresión algebraica para f(t), no una ecuación.")
+                        else:
                             f_l = f_l.subs({sym: t_s for sym in f_l.free_symbols if sym.name in ("t", "x")})
                             st.caption("Entiendo: " + leer_en_espanol(f_l))
                             F_s = calcular_con_limite(sp.laplace_transform, args=(f_l, t_s, s_s), kwargs={"noconds": True}, timeout=8)
-                            st.latex(r"\mathcal{L}\left\{" + sp.latex(f_l) + r"\right\}(s) = " + sp.latex(sp.simplify(F_s)))
+                            F_s_simp = calcular_con_limite(sp.simplify, args=(F_s,), timeout=6)
+                            st.latex(r"\mathcal{L}\left\{" + sp.latex(f_l) + r"\right\}(s) = " + sp.latex(F_s_simp))
                     except (ErrorLatex, ErrorNoSoportado) as e:
                         st.error("Error al interpretar f(t): " + str(e))
+                    except TimeoutError:
+                        st.warning("⏱️ El cálculo de la Transformada de Laplace excedió el tiempo límite.")
+                    except Exception as e:
+                        st.error("No se pudo calcular ℒ{f(t)}: " + str(e))
             else:
                 st.caption("Escribe $F(s)$ en variable $s$ con el teclado matemático y pulsa **↵**:")
                 lat_F_lap = teclado_matematico(
@@ -1115,10 +1239,17 @@ with tab_edo2:
                 if lat_F_lap:
                     try:
                         F_l = latex_a_sympy(lat_F_lap)
-                        if isinstance(F_l, sp.Expr):
+                        if not isinstance(F_l, sp.Expr):
+                            st.error("Escribe una expresión racional o algebraica en s, no una ecuación.")
+                        else:
                             F_l = F_l.subs({sym: s_s for sym in F_l.free_symbols if sym.name in ("s", "x")})
                             st.caption("Entiendo: " + leer_en_espanol(F_l))
                             f_t = calcular_con_limite(sp.inverse_laplace_transform, args=(F_l, s_s, t_s), timeout=8)
-                            st.latex(r"\mathcal{L}^{-1}\left\{" + sp.latex(F_l) + r"\right\}(t) = " + sp.latex(sp.simplify(f_t)))
+                            f_t_simp = calcular_con_limite(sp.simplify, args=(f_t,), timeout=6)
+                            st.latex(r"\mathcal{L}^{-1}\left\{" + sp.latex(F_l) + r"\right\}(t) = " + sp.latex(f_t_simp))
                     except (ErrorLatex, ErrorNoSoportado) as e:
                         st.error("Error al interpretar F(s): " + str(e))
+                    except TimeoutError:
+                        st.warning("⏱️ El cálculo de la Transformada Inversa de Laplace excedió el tiempo límite.")
+                    except Exception as e:
+                        st.error("No se pudo calcular ℒ⁻¹{F(s)}: " + str(e))

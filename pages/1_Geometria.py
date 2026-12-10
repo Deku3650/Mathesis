@@ -269,11 +269,14 @@ with tab_2d:
                     if ver_euler:
                         _anotar_pt(ax, G_pt[0], G_pt[1], "G", MORADO, 8, -18)
                         _anotar_pt(ax, H_pt[0], H_pt[1], "H", ROJO, 8, 10)
-                        pts_encuadre.append(H_pt)
+                        if not ver_circ:
+                            _anotar_pt(ax, O_pt[0], O_pt[1], "O", NARANJA, -24, 10)
+                        pts_encuadre.extend([H_pt, O_pt])
                         if np.linalg.norm(H_pt - O_pt) > 1e-6:
                             dir_e = H_pt - O_pt
                             p1_e = O_pt - 0.25 * dir_e
                             p2_e = H_pt + 0.25 * dir_e
+                            pts_encuadre.extend([p1_e, p2_e])
                             ax.plot([p1_e[0], p2_e[0]], [p1_e[1], p2_e[1]], color=ROJO, lw=1.6, ls="-.", label="Recta de Euler (O-G-H)", zorder=5)
 
                     arr_pts = np.array(pts_encuadre)
@@ -624,7 +627,11 @@ with tab_analitica_2d:
                         cos_th = min(1.0, abs(prod_n) / (norm1 * norm2))
                         ang_entre = math.degrees(math.acos(cos_th))
                         if abs(det_l) < 1e-9:
-                            st.info("Las rectas $L_1$ y $L_2$ son **PARALELAS** ($\\theta = 0^\\circ$).")
+                            es_coinc = abs(A1 * C2 - A2 * C1) < 1e-9 and abs(B1 * C2 - B2 * C1) < 1e-9
+                            if es_coinc:
+                                st.info("Las rectas $L_1$ y $L_2$ son **COINCIDENTES** (representan la misma recta, $\\theta = 0^\\circ$).")
+                            else:
+                                st.info("Las rectas $L_1$ y $L_2$ son **ESTRICTAMENTE PARALELAS** ($\\theta = 0^\\circ$).")
                         else:
                             ix = (B1 * C2 - B2 * C1) / det_l
                             iy = (C1 * A2 - C2 * A1) / det_l
@@ -655,6 +662,7 @@ with tab_analitica_2d:
                     p_par = st.number_input("Parámetro focal p (distancia Vértice-Foco, ≠ 0):", value=2.0, step=0.5, key="con_p")
                     if abs(p_par) < 1e-6:
                         p_par = 1.0
+                        st.warning("⚠️ El parámetro focal $p$ no puede ser 0; se usó $p = 1$ para evitar degeneración.")
 
         with c_der:
             with st.container(border=True):
@@ -799,7 +807,10 @@ with tab_analitica_2d:
                 Dp = Dg * c_t + Eg * s_t
                 Ep = -Dg * s_t + Eg * c_t
 
-                if disc_2 < -1e-9:
+                es_lineal = abs(Ag) < 1e-12 and abs(Bg) < 1e-12 and abs(Cg) < 1e-12
+                if es_lineal:
+                    genero = "Lineal / Degenerada (no es de 2.º grado)"
+                elif disc_2 < -1e-9:
                     genero = "Elíptico"
                 elif disc_2 > 1e-9:
                     genero = "Hiperbólico"
@@ -823,14 +834,17 @@ with tab_analitica_2d:
             with st.container(border=True):
                 header_tarjeta("Curva y Ejes Rotados (x′, y′)")
                 fig, ax = _crear_fig_2d()
-                xs_m = np.linspace(-6.0, 6.0, 300)
+                xs_m = np.linspace(-6.0, 6.0, 301)
                 X, Y = np.meshgrid(xs_m, xs_m)
                 Z = Ag * X**2 + Bg * X * Y + Cg * Y**2 + Dg * X + Eg * Y + Fg
-                if np.nanmin(Z) <= 0 <= np.nanmax(Z):
+                if np.nanmin(Z) < 0 < np.nanmax(Z):
                     ax.contour(X, Y, Z, levels=[0], colors=[AZUL], linewidths=2.5)
                     ax.plot([], [], color=AZUL, lw=2.5, label="Lugar geométrico")
+                elif np.nanmin(np.abs(Z)) < 1e-5:
+                    idx_p = np.unravel_index(int(np.nanargmin(np.abs(Z))), Z.shape)
+                    ax.plot([X[idx_p]], [Y[idx_p]], "o", color=AZUL, ms=7, label="Lugar degenerado (punto/recta doble)")
                 else:
-                    ax.text(0, 0, "Lugar geométrico vacío en [-6, 6]²", ha="center", color=ROJO)
+                    ax.text(0, 0, "Sin puntos reales en la ventana [-6, 6]²", ha="center", color=ROJO)
 
                 L_eje = 5.5
                 ax.plot([-L_eje * c_t, L_eje * c_t], [-L_eje * s_t, L_eje * s_t], color=ROJO, ls="--", lw=1.4, label=f"Eje x′ (θ = {theta_deg:.1f}°)")
@@ -969,8 +983,8 @@ with tab_3d:
                 with tab_v2d:
                     fig2, ax2 = _crear_fig_2d()
                     span2 = max(a_q, b_q) * 2.5
-                    xm2 = np.linspace(x0_q - span2, x0_q + span2, 300)
-                    ym2 = np.linspace(y0_q - span2, y0_q + span2, 300)
+                    xm2 = np.linspace(x0_q - span2, x0_q + span2, 301)
+                    ym2 = np.linspace(y0_q - span2, y0_q + span2, 301)
                     X2, Y2 = np.meshgrid(xm2, ym2)
                     u_x = (X2 - x0_q) / a_q
                     u_y = (Y2 - y0_q) / b_q
@@ -989,9 +1003,11 @@ with tab_3d:
                     else:
                         F_corte = u_x**2 + u_y**2 - u_z**2
 
-                    if np.nanmin(F_corte) <= 0 <= np.nanmax(F_corte):
+                    if np.nanmin(F_corte) < 0 < np.nanmax(F_corte):
                         ax2.contour(X2, Y2, F_corte, levels=[0], colors=[ROJO], linewidths=2.5)
                         ax2.plot([], [], color=ROJO, lw=2.5, label=f"Traza en z = {k_corte:.2f}")
+                    elif np.nanmin(np.abs(F_corte)) < 1e-6:
+                        ax2.plot([x0_q], [y0_q], "o", color=ROJO, ms=8, label=f"Punto único (vértice) en z = {k_corte:.2f}")
                     else:
                         ax2.text(x0_q, y0_q, f"El plano z = {k_corte:.2f} no corta a la superficie\n(intersección vacía en los reales)", ha="center", color=ROJO)
 
@@ -1015,9 +1031,17 @@ with tab_3d:
                             f"| **Trazas coordenadas** | Elipses en los 3 planos coordenados |"
                         )
                     else:
+                        traza_xy_map = {
+                            "2.": "Elipse si k > z₀, un punto si k = z₀, vacía si k < z₀",
+                            "3.": "Hipérbola (o 2 rectas secantes si k = z₀)",
+                            "4.": "Elipse para todo k ∈ ℝ",
+                            "5.": "Elipse si |k − z₀| > c, un punto si |k − z₀| = c, vacía si |k − z₀| < c",
+                            "6.": "Elipse si k ≠ z₀, un punto (vértice) si k = z₀",
+                        }
+                        traza_xy = traza_xy_map.get(cuadrica[:2], "Elipse")
                         st.markdown(
                             f"| Plano de Corte | Tipo de Curva (Traza) |\n|---|---|\n"
-                            f"| **Paralelo a XY ($z = k$)** | {'Elipse' if not cuadrica.startswith('3.') else 'Hipérbola (o 2 rectas si k = z₀)'} |\n"
+                            f"| **Paralelo a XY ($z = k$)** | {traza_xy} |\n"
                             f"| **Paralelo a XZ ($y = y_0$)** | {'Parábola' if 'Paraboloide' in cuadrica else 'Hipérbola / Rectas'} |\n"
                             f"| **Paralelo a YZ ($x = x_0$)** | {'Parábola' if 'Paraboloide' in cuadrica else 'Hipérbola / Rectas'} |"
                         )
@@ -1069,7 +1093,8 @@ with tab_3d:
                     st.metric("Volumen (4/3 πr³)", f"{vol:.4f}")
                 elif solido.startswith("Toroide"):
                     R_may = st.number_input("Radio mayor (R):", min_value=1.0, value=4.0, step=0.5, key="tor_R")
-                    r_men = st.number_input("Radio del tubo (r < R):", min_value=0.2, max_value=float(R_may - 0.1), value=1.2, step=0.2, key="tor_r")
+                    tope_r = max(0.2, float(R_may - 0.1))
+                    r_men = st.number_input("Radio del tubo (r < R):", min_value=0.2, max_value=tope_r, value=min(1.2, tope_r), step=0.2, key="tor_r")
                     a_tot = 4 * (math.pi**2) * R_may * r_men
                     vol = 2 * (math.pi**2) * R_may * (r_men**2)
                     st.metric("Área Superficial (4π²Rr)", f"{a_tot:.4f}")
@@ -1138,9 +1163,79 @@ with tab_3d:
                     Y_c3, Z_c3 = np.meshgrid([0, ly_o], [0, lz_o])
                     ax.plot_surface(np.zeros_like(Y_c3), Y_c3, Z_c3, color=VERDE, alpha=0.55)
                     ax.plot_surface(np.full_like(Y_c3, lx_o), Y_c3, Z_c3, color=VERDE, alpha=0.55)
+                    ax.set_box_aspect((lx_o, ly_o, lz_o))
+                if solido.startswith("Toroide"):
+                    ax.set_box_aspect((1, 1, 1))
+                elif solido in ("Cilindro Circular Recto", "Cono Circular Recto"):
+                    ax.set_box_aspect((1, 1, max(0.35, min(2.0, (h_s * 1.15) / (2 * m_lim)))))
                 mostrar_figura_segura(fig)
 
     elif modo_3d.startswith("🛩️"):
+        sub_3d_lin = st.radio(
+            "Subherramienta en ℝ³:",
+            ["📏 1. Posición Relativa y Distancia entre 2 Rectas en ℝ³", "✈️ 2. El Plano en ℝ³ (Ecuación, Normal y Distancia Punto–Plano)"],
+            horizontal=True,
+            key="geo_3d_sub_lin",
+        )
+        if sub_3d_lin.startswith("✈️"):
+            cp1, cp2 = st.columns([1.05, 1.25])
+            with cp1:
+                with st.container(border=True):
+                    header_tarjeta("Ecuación General del Plano Ax + By + Cz + D = 0")
+                    ca_p, cb_p, cc_p, cd_p = st.columns(4)
+                    Ap3 = ca_p.number_input("A:", value=2.0, step=1.0, key="pl3_A")
+                    Bp3 = cb_p.number_input("B:", value=-1.0, step=1.0, key="pl3_B")
+                    Cp3 = cc_p.number_input("C:", value=2.0, step=1.0, key="pl3_C")
+                    Dp3 = cd_p.number_input("D:", value=-6.0, step=1.0, key="pl3_D")
+                    pt_pl_str = st.text_input("Punto exterior P₀ (x₀, y₀, z₀):", value="3, 2, 4", key="pl3_p0")
+            n_vec_pl = np.array([Ap3, Bp3, Cp3], dtype=float)
+            n_norm_pl = float(np.linalg.norm(n_vec_pl))
+            if n_norm_pl < 1e-12:
+                st.error("El vector normal (A, B, C) no puede ser el vector nulo (0, 0, 0).")
+            else:
+                try:
+                    P0_pl = np.array([float(x.strip()) for x in pt_pl_str.split(",")], dtype=float)
+                    if len(P0_pl) != 3:
+                        raise ValueError("El punto P₀ debe tener exactamente 3 coordenadas.")
+                    eval_pl = float(np.dot(n_vec_pl, P0_pl) + Dp3)
+                    dist_pl = abs(eval_pl) / n_norm_pl
+                    Q_pie = P0_pl - (eval_pl / (n_norm_pl**2)) * n_vec_pl
+                    P_sim = 2.0 * Q_pie - P0_pl
+                    with cp1:
+                        with st.container(border=True):
+                            subheader_tarjeta("Métricas Punto–Plano")
+                            st.latex(f"{Ap3:g}x + ({Bp3:g})y + ({Cp3:g})z + ({Dp3:g}) = 0")
+                            st.markdown(
+                                f"| Propiedad | Valor |\n|---|---|\n"
+                                f"| **Vector normal unitario $\\hat{{\\mathbf{{n}}}}$** | `({n_vec_pl[0]/n_norm_pl:.3f}, {n_vec_pl[1]/n_norm_pl:.3f}, {n_vec_pl[2]/n_norm_pl:.3f})` |\n"
+                                f"| **Distancia $d(P_0, \\Pi)$** | `{dist_pl:.4f}` |\n"
+                                f"| **Proyección ortogonal $H \\in \\Pi$** | `({Q_pie[0]:.3f}, {Q_pie[1]:.3f}, {Q_pie[2]:.3f})` |\n"
+                                f"| **Reflejo simétrico $P_0'$** | `({P_sim[0]:.3f}, {P_sim[1]:.3f}, {P_sim[2]:.3f})` |"
+                            )
+                    with cp2:
+                        with st.container(border=True):
+                            header_tarjeta("Gráfica 3D del Plano Π, Normal y Proyección")
+                            fig_pl, ax_pl = _crear_fig_3d(titulo="Plano Π y Proyección de P₀")
+                            e1_p = np.cross(n_vec_pl, [1.0, 0.0, 0.0] if abs(n_vec_pl[0]) < 0.8 * n_norm_pl else [0.0, 1.0, 0.0])
+                            e1_p = e1_p / np.linalg.norm(e1_p)
+                            e2_p = np.cross(n_vec_pl / n_norm_pl, e1_p)
+                            span_p = max(dist_pl * 1.6, 4.0)
+                            uu_p, vv_p = np.meshgrid(np.linspace(-span_p, span_p, 12), np.linspace(-span_p, span_p, 12))
+                            Xp = Q_pie[0] + uu_p * e1_p[0] + vv_p * e2_p[0]
+                            Yp = Q_pie[1] + uu_p * e1_p[1] + vv_p * e2_p[1]
+                            Zp = Q_pie[2] + uu_p * e1_p[2] + vv_p * e2_p[2]
+                            ax_pl.plot_surface(Xp, Yp, Zp, color=AZUL, alpha=0.35)
+                            ax_pl.plot([P0_pl[0], Q_pie[0]], [P0_pl[1], Q_pie[1]], [P0_pl[2], Q_pie[2]], color=ROJO, ls="--", lw=2.2, label=f"d = {dist_pl:.3f}")
+                            ax_pl.scatter([P0_pl[0]], [P0_pl[1]], [P0_pl[2]], color=ROJO, s=55, label="P₀")
+                            ax_pl.scatter([Q_pie[0]], [Q_pie[1]], [Q_pie[2]], color=VERDE, s=55, label="Pie H")
+                            ax_pl.quiver(Q_pie[0], Q_pie[1], Q_pie[2], *(n_vec_pl / n_norm_pl * span_p * 0.45), color=NARANJA, lw=2.4, label="Normal n")
+                            ax_pl.set_box_aspect((1, 1, 1))
+                            ax_pl.legend(loc="upper left", fontsize=8.5)
+                            mostrar_figura_segura(fig_pl)
+                except Exception as e_pl:
+                    st.error(f"Error en las coordenadas del punto: {e_pl}")
+            st.stop()
+
         c_izq, c_der = st.columns([1.05, 1.25])
         with c_izq:
             with st.container(border=True):

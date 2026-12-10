@@ -17,7 +17,6 @@ import re
 import threading
 from collections import OrderedDict
 
-import matplotlib.pyplot as plt
 import streamlit as st
 
 st.set_page_config(page_title="Cálculo", page_icon="∑", layout="wide")
@@ -92,36 +91,47 @@ def _celda(txt: str) -> str:
     return "".join(p.replace("|", "\\vert ") if p.startswith("$") else p.replace("|", "&#124;") for p in partes)
 
 
+_REPORTE_BLOQUES: list[str] = []
+
+
 def mostrar(r):
-    """Dibuja los bloques que devuelve el motor."""
+    """Dibuja los bloques que devuelve el motor y acumula su versión Markdown/LaTeX exportable."""
     for bl in r["bloques"]:
         k = bl[0]
         if k == "h":
             st.markdown(f"##### {bl[1]}")
+            _REPORTE_BLOQUES.append(f"### {bl[1]}")
         elif k == "md":
             st.markdown(bl[1])
+            _REPORTE_BLOQUES.append(str(bl[1]))
         elif k == "latex":
             st.latex(bl[1])
+            _REPORTE_BLOQUES.append(f"$$\n{bl[1]}\n$$")
         elif k == "ok":
             st.success(bl[1])
+            _REPORTE_BLOQUES.append(f"> ✅ {bl[1]}")
         elif k == "aviso":
             st.warning(bl[1])
+            _REPORTE_BLOQUES.append(f"> ⚠️ {bl[1]}")
         elif k == "error":
             st.error(bl[1])
+            _REPORTE_BLOQUES.append(f"> ⛔ {bl[1]}")
         elif k == "info":
             st.info(bl[1])
+            _REPORTE_BLOQUES.append(f"> ℹ️ {bl[1]}")
         elif k == "tabla":
             cols, filas = bl[1], bl[2]
             md = "| " + " | ".join(cols) + " |\n|" + "|".join(["---"] * len(cols)) + "|\n"
             md += "\n".join("| " + " | ".join(_celda(c) for c in f) + " |" for f in filas)
             st.markdown(md)
+            _REPORTE_BLOQUES.append(md)
 
 
 def figura(f):
     if f is not None:
         st.pyplot(f)
         try:
-            plt.close(f)
+            f.clf()
         except Exception:  # noqa: BLE001
             pass
 
@@ -148,18 +158,24 @@ def leer_punto(texto, n_, que="El punto"):
         return None, f"{que}: {e}"
     if len(vals) != n_:
         return None, f"{que} debe tener {n_} coordenada(s) separadas por comas (escribiste {len(vals)})."
-    if any(v.free_symbols or v.has(sp.oo, -sp.oo, sp.zoo) for v in vals):
-        return None, f"{que} debe ser numérico y finito."
+    if any(v.free_symbols or v.has(sp.oo, -sp.oo, sp.zoo, sp.I) or M._flt(v) is None for v in vals):
+        return None, f"{que} debe ser numérico, real y finito."
     return vals, None
 
 
 def ventana_1d(clave, a0=-6.0, b0=6.0, nombre="x"):
+    par_def = (float(a0), float(b0))
+    k_def, ka, kb = f"_v1d_def_{clave}", f"{clave}_a", f"{clave}_b"
+    if st.session_state.get(k_def) != par_def:
+        st.session_state[k_def] = par_def
+        st.session_state.pop(ka, None)
+        st.session_state.pop(kb, None)
     with st.expander("🔧 Ventana de la gráfica"):
         c1, c2 = st.columns(2)
         with c1:
-            a = st.number_input(f"{nombre} mínimo", value=float(a0), key=f"{clave}_a_{a0}_{b0}")
+            a = st.number_input(f"{nombre} mínimo", value=float(a0), key=ka)
         with c2:
-            b = st.number_input(f"{nombre} máximo", value=float(b0), key=f"{clave}_b_{a0}_{b0}")
+            b = st.number_input(f"{nombre} máximo", value=float(b0), key=kb)
     if a >= b:
         st.warning("El mínimo debe ser menor que el máximo; se usa la ventana por defecto.")
         return (a0, b0)
@@ -167,13 +183,20 @@ def ventana_1d(clave, a0=-6.0, b0=6.0, nombre="x"):
 
 
 def ventana_2d(clave, r0=3.0, centro=(0.0, 0.0)):
-    x0, y0 = centro
+    x0, y0 = float(centro[0]), float(centro[1])
+    par_def = (float(r0), x0, y0)
+    k_def = f"_v2d_def_{clave}"
+    etiquetas = (("x mín", x0 - r0), ("x máx", x0 + r0), ("y mín", y0 - r0), ("y máx", y0 + r0))
+    if st.session_state.get(k_def) != par_def:
+        st.session_state[k_def] = par_def
+        for et, _ in etiquetas:
+            st.session_state.pop(f"{clave}_{et}", None)
     with st.expander("🔧 Ventana de la gráfica"):
         c = st.columns(4)
         vals = []
-        for i, (et, v0) in enumerate((("x mín", x0 - r0), ("x máx", x0 + r0), ("y mín", y0 - r0), ("y máx", y0 + r0))):
+        for i, (et, v0) in enumerate(etiquetas):
             with c[i]:
-                vals.append(st.number_input(et, value=float(v0), key=f"{clave}_{et}_{r0}_{x0}_{y0}"))
+                vals.append(st.number_input(et, value=float(v0), key=f"{clave}_{et}"))
     if vals[0] >= vals[1] or vals[2] >= vals[3]:
         st.warning("Los mínimos deben ser menores que los máximos; se usa la ventana por defecto.")
         return (x0 - r0, x0 + r0, y0 - r0, y0 + r0)
@@ -250,6 +273,7 @@ latex = teclado_matematico(f"calculo_f_{_n_ej}" if _n_ej else "calculo_f", acopl
 if not latex:
     st.info("Aún no hay nada confirmado. Escribe una expresión y pulsa **↵**.")
     st.stop()
+st.session_state["calculo_ej_valor"] = latex
 
 # ==============================================================================
 # 1 · Interpretar, explicar y comprobar
@@ -319,11 +343,21 @@ def sec_resumen(f, vs_):
 def sec_analisis_1d(f, x):
     pasos = [("dominio", (f,)), ("ceros_cortes", (f, x)), ("simetria_periodo", (f, x)), ("continuidad_1d", (f, x)),
              ("asintotas", (f, x)), ("monotonia_extremos", (f, x)), ("concavidad", (f, x))]
-    R, barra = {}, st.progress(0.0, text="Analizando la función…")
-    for i, (nom, a) in enumerate(pasos):
-        R[nom] = calcular(nom, *a)
-        barra.progress((i + 1) / len(pasos), text=f"Analizando… ({i + 1}/{len(pasos)})")
-    barra.empty()
+    r_comp = calcular("analisis_completo_1d", f, x, timeout=45)
+    partes_comp = r_comp["datos"].get("partes")
+    if isinstance(partes_comp, dict) and all(nom in partes_comp for nom, _ in pasos):
+        R = partes_comp
+        alm = _almacen()
+        with alm["lock"]:
+            for nom, a in pasos:
+                ck = f"{nom}|{_clave(a)}|{_clave({})}"
+                alm["d"][ck] = R[nom]
+    else:
+        R, barra = {}, st.progress(0.0, text="Analizando la función…")
+        for i, (nom, a) in enumerate(pasos):
+            R[nom] = calcular(nom, *a)
+            barra.progress((i + 1) / len(pasos), text=f"Analizando… ({i + 1}/{len(pasos)})")
+        barra.empty()
 
     d_cero, d_mon = R["ceros_cortes"]["datos"], R["monotonia_extremos"]["datos"]
     d_conc, d_as = R["concavidad"]["datos"], R["asintotas"]["datos"]
@@ -352,18 +386,19 @@ def sec_analisis_1d(f, x):
 
 
 def sec_derivadas(f, vs_):
-    modos = ["Derivada", "Gradiente y Hessiana", "Recta / plano tangente"] + (["Derivada direccional", "Regla de la cadena"] if n >= 2 else [])
-    modo = st.radio("Calcular", modos, horizontal=True, key=f"calc_der_{n}")
+    n_ = len(vs_)
+    modos = ["Derivada", "Gradiente y Hessiana", "Recta / plano tangente"] + (["Derivada direccional", "Regla de la cadena"] if n_ >= 2 else [])
+    modo = st.radio("Calcular", modos, horizontal=True, key=f"calc_der_{n_}")
     nombres = ", ".join(str(v) for v in vs_)
     if modo == "Regla de la cadena":
         return sec_cadena(f, vs_)
     if modo == "Derivada":
-        if n == 1:
+        if n_ == 1:
             orden = st.slider("Orden de la derivada", 1, 6, 1, key="calc_der_orden")
             variables = [(vs_[0], orden)]
         else:
             st.caption("Elige cuántas veces derivar respecto de cada variable (0 = no derivar).")
-            cols = st.columns(min(n, 4))
+            cols = st.columns(min(n_, 4))
             variables = []
             for i, v in enumerate(vs_[:4]):
                 with cols[i]:
@@ -375,29 +410,29 @@ def sec_derivadas(f, vs_):
                 return
         punto = None
         if st.checkbox("Evaluar en un punto", key="calc_der_usarpunto"):
-            pt, err = leer_punto(st.text_input(f"Punto ({nombres})", ",".join(["1"] * n), key="calc_der_punto"), n)
+            pt, err = leer_punto(st.text_input(f"Punto ({nombres})", ",".join(["1"] * n_), key="calc_der_punto"), n_)
             if err:
                 st.error(err)
                 return
             punto = dict(zip(vs_, pt))
         r = calcular("derivar", f, variables, punto)
         mostrar(r)
-        if n == 1 and not hay_error(r):
+        if n_ == 1 and not hay_error(r):
             figura(G.fig_funcion_1d(f, vs_[0], ventana_1d("der"),
                                     derivada=r["datos"].get("derivada") if variables[0][1] == 1 else None))
     elif modo == "Gradiente y Hessiana":
         t = st.text_input(f"Punto ({nombres}) — opcional", "", key="calc_gh_punto", help="Déjalo vacío para ver solo las fórmulas.")
         punto = None
         if t.strip():
-            punto, err = leer_punto(t, n)
+            punto, err = leer_punto(t, n_)
             if err:
                 st.error(err)
                 return
         mostrar(calcular("gradiente_hessiana", f, vs_, punto))
-        if n == 2:
+        if n_ == 2:
             figura(G.fig_niveles(f, vs_[0], vs_[1], ventana_2d("gh"), gradiente=True, punto=punto))
     elif modo == "Recta / plano tangente":
-        pt, err = leer_punto(st.text_input(f"Punto ({nombres})", ",".join(["1"] * n), key="calc_tg_punto"), n)
+        pt, err = leer_punto(st.text_input(f"Punto ({nombres})", ",".join(["1"] * n_), key="calc_tg_punto"), n_)
         if err:
             st.error(err)
             return
@@ -405,26 +440,28 @@ def sec_derivadas(f, vs_):
         mostrar(r)
         if not hay_error(r):
             L_ = r["datos"]["tangente"]
-            if n == 1:
-                figura(G.fig_funcion_1d(f, vs_[0], ventana_1d("tg", float(pt[0]) - 4, float(pt[0]) + 4), tangente=L_,
+            if n_ == 1:
+                p0_f = M._flt(pt[0]) or 0.0
+                figura(G.fig_funcion_1d(f, vs_[0], ventana_1d("tg", p0_f - 4, p0_f + 4), tangente=L_,
                                         puntos=[(pt[0], r["datos"]["f_p"], "p", G.ROJO)]))
-            elif n == 2:
+            elif n_ == 2:
                 figura(G.fig_superficie(f, vs_[0], vs_[1], ventana_2d("tg2", 2.0), plano=L_, punto=pt))
     else:
-        pt, err = leer_punto(st.text_input(f"Punto ({nombres})", ",".join(["1"] * n), key="calc_dd_punto"), n)
+        pt, err = leer_punto(st.text_input(f"Punto ({nombres})", ",".join(["1"] * n_), key="calc_dd_punto"), n_)
         dv, err2 = leer_punto(st.text_input("Dirección v (no hace falta que sea unitaria)",
-                                            ",".join(["1"] + ["0"] * (n - 1)), key="calc_dd_dir"), n, "La dirección")
+                                            ",".join(["1"] + ["0"] * (n_ - 1)), key="calc_dd_dir"), n_, "La dirección")
         if err or err2:
             st.error(err or err2)
             return
         r = calcular("derivada_direccional", f, vs_, pt, dv)
         mostrar(r)
-        if n == 2 and not hay_error(r):
+        if n_ == 2 and not hay_error(r):
             figura(G.fig_niveles(f, vs_[0], vs_[1], ventana_2d("dd"), gradiente=True, punto=pt))
 
 
 def sec_limites(f, vs_):
-    if n == 1:
+    n_ = len(vs_)
+    if n_ == 1:
         x = vs_[0]
         c1, c2 = st.columns([2, 3])
         with c1:
@@ -450,13 +487,13 @@ def sec_limites(f, vs_):
             horizontales=[L_] if (finito and af is None) else [],
             puntos=[(a, L_, "límite", G.ROJO)] if (finito and af is not None) else []))
     else:
-        pt, err = leer_punto(st.text_input(f"({', '.join(str(v) for v in vs_)}) tiende a", ",".join(["0"] * n), key="calc_limm_punto"), n)
+        pt, err = leer_punto(st.text_input(f"({', '.join(str(v) for v in vs_)}) tiende a", ",".join(["0"] * n_), key="calc_limm_punto"), n_)
         if err:
             st.error(err)
             return
         r = calcular("limite_multi", f, vs_, pt, timeout=40)
         mostrar(r)
-        if n == 2 and not hay_error(r):
+        if n_ == 2 and not hay_error(r):
             p0, p1 = M._flt(pt[0]) or 0.0, M._flt(pt[1]) or 0.0
             figura(G.fig_niveles(f, vs_[0], vs_[1], ventana_2d("limm", 1.5, (p0, p1)), punto=pt))
             st.caption("Curvas de nivel cerca del punto (punto rojo). Si varias curvas de nivel **llegan al punto** con valores "
@@ -464,14 +501,15 @@ def sec_limites(f, vs_):
 
 
 def sec_continuidad(f, vs_):
-    if n == 1:
+    n_ = len(vs_)
+    if n_ == 1:
         x = vs_[0]
         r = calcular("continuidad_1d", f, x)
         mostrar(r)
         figura(G.fig_funcion_1d(f, x, ventana_1d("cont"), cortes=_discontinuidades(r, ("salto",)),
                                 verticales=_discontinuidades(r, ("infinita",))))
     else:
-        pt, err = leer_punto(st.text_input(f"Punto ({', '.join(str(v) for v in vs_)})", ",".join(["0"] * n), key="calc_cm_punto"), n)
+        pt, err = leer_punto(st.text_input(f"Punto ({', '.join(str(v) for v in vs_)})", ",".join(["0"] * n_), key="calc_cm_punto"), n_)
         if err:
             st.error(err)
             return
@@ -494,7 +532,8 @@ def _leer_restriccion(latex_r, i_imag_):
 
 
 def sec_extremos(f, vs_):
-    if n == 1:
+    n_ = len(vs_)
+    if n_ == 1:
         x = vs_[0]
         mostrar(calcular("monotonia_extremos", f, x))
         st.markdown("##### Máximo y mínimo **absolutos** en un intervalo cerrado")
@@ -512,20 +551,22 @@ def sec_extremos(f, vs_):
         mostrar(r)
         if not hay_error(r) and r["datos"].get("maximo"):
             (xm, fm), (xn, fn) = r["datos"]["maximo"], r["datos"]["minimo"]
-            figura(G.fig_funcion_1d(f, x, ventana_1d("abs", float(a) - 1, float(b) + 1),
-                                    puntos=[(xm, fm, "máx abs", G.ROJO), (xn, fn, "mín abs", G.VERDE)]))
+            fa, fb = M._flt(a), M._flt(b)
+            if fa is not None and fb is not None:
+                figura(G.fig_funcion_1d(f, x, ventana_1d("abs", fa - 1, fb + 1),
+                                        puntos=[(xm, fm, "máx abs", G.ROJO), (xn, fn, "mín abs", G.VERDE)]))
         return
     r = calcular("extremos_multi", f, vs_, timeout=40)
     mostrar(r)
     cand = [tuple(pt) for pt, _, _ in r["datos"].get("criticos", [])]
-    if n == 2:
+    if n_ == 2:
         figura(G.fig_niveles(f, vs_[0], vs_[1], ventana_2d("ext", 3.0), candidatos=cand))
         st.caption("Estrellas naranja: puntos críticos. Un mínimo/máximo se ve como curvas de nivel cerradas alrededor del punto; "
                    "una silla, como curvas que se cruzan.")
     st.divider()
     st.markdown("##### Extremos con restricción (multiplicadores de Lagrange)")
     st.caption("Escribe la restricción con el teclado, por ejemplo `x² + y² = 1`.")
-    lr = teclado_matematico("calculo_restriccion", acoplado=acoplado, placeholder="g(x, y) = c")
+    lr = teclado_matematico("calculo_restriccion", acoplado=acoplado, en_vivo=en_vivo, placeholder="g(x, y) = c")
     if not lr:
         return
     g1, msg = _leer_restriccion(lr, i_imag)
@@ -536,7 +577,7 @@ def sec_extremos(f, vs_):
         st.caption(msg)
     gs = [g1]
     if st.checkbox("Agregar una segunda restricción", key="calc_lag_2"):
-        lr2 = teclado_matematico("calculo_restriccion2", acoplado=acoplado, placeholder="segunda restricción")
+        lr2 = teclado_matematico("calculo_restriccion2", acoplado=acoplado, en_vivo=en_vivo, placeholder="segunda restricción")
         if lr2:
             g2, msg2 = _leer_restriccion(lr2, i_imag)
             if g2 is None:
@@ -549,7 +590,7 @@ def sec_extremos(f, vs_):
         return
     rl = calcular("lagrange", f, vs_, gs, timeout=40)
     mostrar(rl)
-    if n == 2 and len(gs) == 1 and not hay_error(rl):
+    if n_ == 2 and len(gs) == 1 and not hay_error(rl):
         cl = [tuple(pt) for pt, _ in rl["datos"].get("candidatos", [])]
         figura(G.fig_niveles(f, vs_[0], vs_[1], ventana_2d("lag", 3.0), restriccion=gs[0], candidatos=cl))
         st.caption("Rojo: la restricción. Estrellas: candidatos. Los extremos están donde una curva de nivel **toca tangente** a la restricción.")
@@ -565,7 +606,8 @@ def _limites_texto(clave, nombre_var, defecto_a, defecto_b):
 
 
 def sec_integrales(f, vs_):
-    if n == 1:
+    n_ = len(vs_)
+    if n_ == 1:
         x = vs_[0]
         modo = st.radio("Tipo", ["Definida (o impropia)", "Indefinida (primitiva)"], horizontal=True, key="calc_int_modo")
         if modo.startswith("Indef"):
@@ -587,17 +629,17 @@ def sec_integrales(f, vs_):
             fin = fa if fa is not None else fb if fb is not None else 0.0
             figura(G.fig_funcion_1d(f, x, ventana_1d("intd", round(fin - 6, 2), round(fin + 12, 2)),
                                     sombrear=(fin, fin + 12) if b == sp.oo else (fin - 12, fin) if a == -sp.oo else None))
-    elif n in (2, 3):
+    elif n_ in (2, 3):
         st.caption("Se integra **de adentro hacia afuera**. Los límites pueden depender de las variables de las integrales de afuera "
                    "(por ejemplo `0` a `x`). Escribe con `pi`, `sqrt()`, `^`, `*`.")
         ordenes = list(itertools.permutations(vs_))
         etiquetas = ["  ".join(f"d{v}" for v in o) for o in ordenes]
-        et = st.selectbox("Orden de integración (de adentro hacia afuera)", etiquetas, key=f"calc_im_orden_{n}")
+        et = st.selectbox("Orden de integración (de adentro hacia afuera)", etiquetas, key=f"calc_im_orden_{n_}")
         orden = ordenes[etiquetas.index(et)]
         lims = []
         for i, v in enumerate(orden):
-            rol = "interna" if i == 0 else ("externa" if i == n - 1 else "intermedia")
-            ta, tb = _limites_texto(f"calc_im_{n}_{et}_{v}", f"{v} ({rol})", "0", "1")
+            rol = "interna" if i == 0 else ("externa" if i == n_ - 1 else "intermedia")
+            ta, tb = _limites_texto(f"calc_im_{n_}_{et}_{v}", f"{v} ({rol})", "0", "1")
             try:
                 a, b = ascii_a_sympy(ta), ascii_a_sympy(tb)
             except ErrorLatex as e:
@@ -645,7 +687,8 @@ def sec_series(f, vs_):
 
 
 def sec_taylor(f, vs_):
-    if n == 1:
+    n_ = len(vs_)
+    if n_ == 1:
         x = vs_[0]
         c1, c2, c3 = st.columns(3)
         with c1:
@@ -668,19 +711,19 @@ def sec_taylor(f, vs_):
         mostrar(r)
         if not hay_error(r):
             figura(G.fig_taylor(f, x, a, r["datos"]["polinomios"]))
-    elif n in (2, 3):
+    elif n_ in (2, 3):
         c1, c2 = st.columns(2)
         with c1:
-            t = st.text_input(f"Punto ({', '.join(str(v) for v in vs_)})", ",".join(["0"] * n), key="calc_taym_p")
+            t = st.text_input(f"Punto ({', '.join(str(v) for v in vs_)})", ",".join(["0"] * n_), key="calc_taym_p")
         with c2:
             orden = st.slider("Orden", 1, 3, 2, key="calc_taym_o")
-        pt, err = leer_punto(t, n)
+        pt, err = leer_punto(t, n_)
         if err:
             st.error(err)
             return
         r = calcular("taylor_multi", f, vs_, pt, orden)
         mostrar(r)
-        if n == 2 and not hay_error(r):
+        if n_ == 2 and not hay_error(r):
             figura(G.fig_superficie(f, vs_[0], vs_[1], ventana_2d("taym", 2.0), plano=r["datos"]["polinomio"], punto=pt))
             st.caption("Naranja: el polinomio de Taylor. Cerca del punto rojo se pega a la superficie.")
     else:
@@ -694,19 +737,22 @@ def _niveles_de_texto(txt):
             v, err = leer_numero(t, "Nivel")
             if err:
                 return None, err
+            if M._flt(v) is None:
+                return None, "Cada nivel debe ser un número real finito."
             out.append(v)
     return out, None
 
 
 def sec_niveles(f, vs_):
-    if n == 1:
+    n_ = len(vs_)
+    if n_ == 1:
         figura(G.fig_funcion_1d(f, vs_[0], ventana_1d("niv1")))
         cs, err = _niveles_de_texto(st.text_input("Niveles c (separados por comas)", "0", key="calc_niv1"))
         if err:
             st.error(err)
             return
         mostrar(calcular("niveles", f, vs_, cs))
-    elif n == 2:
+    elif n_ == 2:
         vent = ventana_2d("niv2")
         auto = G.niveles_automaticos(f, vs_[0], vs_[1], vent)
         txt = st.text_input("Niveles c (separados por comas; vacío = automático)", "", key="calc_niv2", help="Ejemplo: 1, 4, 9")
@@ -735,7 +781,7 @@ def sec_niveles(f, vs_):
         with t3:
             niv = cs if cs else [sp.nsimplify(round(v, 3)) for v in auto[:5]]
             mostrar(calcular("niveles", f, vs_, niv))
-    elif n == 3:
+    elif n_ == 3:
         vent = ventana_2d("niv3")
         c1, c2 = st.columns(2)
         with c1:
@@ -950,10 +996,17 @@ def seccion_curva(C, clave="curva"):
     st.markdown("##### Elige el punto de la curva")
     t_txt = st.text_input(f"Valor de {C.param}₀ (puedes escribir pi/4, 2, 1/3…)", defecto, key=f"{clave}_t0",
                           help="Ahí se calcula el triedro de Frenet, la circunferencia osculadora y los planos.")
-    t0 = ascii_a_sympy(t_txt) if t_txt.strip() else None
-    if t0 is not None and (not isinstance(t0, sp.Expr) or t0.free_symbols):
-        st.error("El valor de t₀ debe ser un número (por ejemplo 1, pi/4 o 2/3).")
-        t0 = None
+    t0 = None
+    if t_txt.strip():
+        try:
+            t0 = ascii_a_sympy(t_txt)
+        except ErrorLatex as e:
+            st.error(f"Valor de {C.param}₀: {e}")
+            t0 = None
+        else:
+            if not isinstance(t0, sp.Expr) or t0.free_symbols or M._flt(t0) is None:
+                st.error("El valor de t₀ debe ser un número real finito (por ejemplo 1, pi/4 o 2/3).")
+                t0 = None
     rango = (a_, b_) if finito else ventana_1d(f"{clave}_rango", a_, b_, nombre=str(C.param))
     r = calcular("analizar_curva", C, t0, timeout=60)
     if hay_error(r):
@@ -986,7 +1039,7 @@ def sec_curvatura(f, vs_):
 # ==============================================================================
 def _leer_obj_latex(clave, placeholder):
     """Un segundo teclado para escribir un campo o una función. Devuelve (objeto, latex) o (None, None)."""
-    lat = teclado_matematico(clave, acoplado=acoplado, placeholder=placeholder)
+    lat = teclado_matematico(clave, acoplado=acoplado, en_vivo=en_vivo, placeholder=placeholder)
     if not lat or not lat.strip():
         return None, None
     try:
@@ -1075,7 +1128,7 @@ def seccion_campo(F, info_):
                         mostrar(calcular("teorema_gauss", F, Bola(__import__("estructuras").Punto((sp.nsimplify(cx), sp.nsimplify(cy), sp.nsimplify(cz))), sp.nsimplify(rr)), timeout=80))
                 else:
                     st.caption("Escribe la superficie con su dominio rectangular, por ejemplo ⟨sin φ cos θ, sin φ sin θ, cos φ⟩, 0 ≤ φ ≤ π/2, 0 ≤ θ ≤ 2π.")
-                    lat = teclado_matematico("th_stokes_sup", acoplado=acoplado, placeholder="superficie con su dominio")
+                    lat = teclado_matematico("th_stokes_sup", acoplado=acoplado, en_vivo=en_vivo, placeholder="superficie con su dominio")
                     if lat and lat.strip():
                         try:
                             sup = latex_a_sympy(lat)
@@ -1255,3 +1308,21 @@ elif tipo == "funcion":
         sec_niveles(obj, vs)
 else:       # límite, integral, serie, suma, producto, derivada, gradiente, expresión compuesta
     seccion_operacion(obj, tipo)
+
+if _REPORTE_BLOQUES:
+    with st.expander("📄 Exportar desarrollo en Markdown / LaTeX", expanded=False):
+        encabezado_rep = (
+            f"# Reporte de Cálculo — MATHESIS\n\n"
+            f"- **Entrada ($\\LaTeX$):** `{latex}`\n"
+            f"- **Interpretación:** {leer_en_espanol(obj_original)}\n\n---\n\n"
+        )
+        cuerpo_rep = encabezado_rep + "\n\n".join(_REPORTE_BLOQUES) + "\n"
+        st.download_button(
+            "⬇️ Descargar desarrollo (.md / LaTeX)",
+            data=cuerpo_rep,
+            file_name="reporte_calculo_mathesis.md",
+            mime="text/markdown",
+            key="calc_dl_reporte_md",
+        )
+        if st.checkbox("Mostrar código fuente Markdown / LaTeX para copiar", value=False, key="calc_ver_md_src"):
+            st.code(cuerpo_rep, language="markdown")
