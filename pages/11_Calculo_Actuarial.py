@@ -27,7 +27,13 @@ from actuarial_motor import (  # noqa: E402
     valuar_anualidad,
     valuar_seguro,
 )
-from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
+from estilos import (  # noqa: E402
+    cargar_estilos_globales,
+    encabezado_pagina,
+    header_tarjeta,
+    mostrar_kpis,
+    subheader_tarjeta,
+)
 from utils import inicializar_estado, mostrar_figura_segura, widget_exportar_reporte  # noqa: E402
 
 try:
@@ -105,8 +111,8 @@ def _filas_a_csv(filas: list[dict]) -> str:
 # ENCABEZADO Y CONFIGURACIÓN BIOMÉTRICA / FINANCIERA GLOBAL DEL MÓDULO
 # ==============================================================================
 encabezado_pagina(
-    "🛡️ Módulo de Cálculo Actuarial I — Contingencias de Vida y Reservas",
-    "Tablas regulatorias mexicanas (CNSF EMSSA-09 / CNSF 2000-I) y leyes de Makeham/Gompertz/De Moivre, valores conmutados, seguros de vida, anualidades contingentes, primas netas/comerciales y reservas matemáticas de Fackler.",
+    "🛡️ Módulo de Cálculo Actuarial — Contingencias de Vida y Riesgo",
+    "Tablas regulatorias mexicanas (CNSF EMSSA-09 / CNSF 2000-I) y leyes de Makeham/Gompertz/De Moivre, valores conmutados, seguros de vida, anualidades, reservas de Fackler, riesgo colectivo (Panjer) y ruina.",
 )
 
 with st.container(border=True):
@@ -118,12 +124,17 @@ with st.container(border=True):
 
     # Integración con Memoria Compartida del Módulo 6 (Matemáticas Financieras)
     invs_mem = st.session_state.get("mis_inversiones", {})
-    opciones_tasa = ["Ingresar tasa técnica manualmente"] + [f"Importar TEA de '{k}' ({v.get('tea', 0.055)*100:.3f}%)" for k, v in invs_mem.items() if isinstance(v, dict) and "tea" in v]
+    opciones_tasa = ["Ingresar tasa técnica manualmente"] + [
+        f"Importar TEA de '{k}' ({v.get('tea', 0.055)*100:.3f}%)"
+        for k, v in invs_mem.items()
+        if isinstance(v, dict) and "tea" in v
+    ]
     fuente_i = cfg3.selectbox("Fuente de tasa técnica i:", opciones_tasa, index=0, key="act_fuente_i")
     if fuente_i.startswith("Importar") and invs_mem:
         clave_inv = fuente_i.split("'")[1]
         tasa_tec_pct = float(invs_mem[clave_inv]["tea"]) * 100.0
-        cfg4.metric("Tasa Técnica Importada (TEA)", f"{tasa_tec_pct:.4f}%")
+        with cfg4:
+            mostrar_kpis([{"label": "Tasa Técnica (TEA)", "value": f"{tasa_tec_pct:.4f}%"}], max_por_fila=1)
     else:
         tasa_tec_pct = float(cfg4.number_input("Tasa técnica anual i (%):", min_value=0.0, max_value=30.0, value=5.50, step=0.25, format="%.2f", key="act_i_pct"))
 
@@ -141,12 +152,12 @@ conm_act = calcular_conmutados(tabla_act, i_tec)
 omega_ef = tabla_act["omega"]
 
 tab_bio, tab_conm, tab_seg, tab_anu, tab_res, tab_riesgo = st.tabs([
-    "📋 1. Tabla Biométrica y Supervivencia",
-    "🔢 2. Valores Conmutados",
-    "🛡️ 3. Seguros de Vida (PUN y Riesgo)",
-    "💸 4. Anualidades y Primas Niveladas",
-    "🏦 5. Reservas Matemáticas (Fackler)",
-    "🏢 6. Riesgo Colectivo (Panjer), Reaseguro y Ruina",
+    "📋 1. Mortalidad",
+    "🔢 2. Conmutados",
+    "🛡️ 3. Seguros",
+    "💸 4. Anualidades y Primas",
+    "🏦 5. Reservas",
+    "🏢 6. Riesgo y Ruina",
 ])
 
 
@@ -154,10 +165,10 @@ tab_bio, tab_conm, tab_seg, tab_anu, tab_res, tab_riesgo = st.tabs([
 # PESTAÑA 1: TABLA DE MORTALIDAD Y PROBABILIDADES DE SUPERVIVENCIA
 # ==============================================================================
 with tab_bio:
-    cb1, cb2 = st.columns([1.0, 1.4], gap="large")
+    cb1, cb2 = st.columns([1.05, 1.35], gap="large")
     with cb1:
         with st.container(border=True):
-            header_tarjeta("Probabilidades de Vida, Muerte Diferida y Esperanza de Vida")
+            header_tarjeta("Probabilidades de Vida, Muerte Diferida y Esperanza")
             x_b = int(st.slider("Edad actual del asegurado (x):", min_value=0, max_value=omega_ef - 1, value=min(35, omega_ef - 1), key="bio_x"))
             p1, p2 = st.columns(2)
             n_b = int(p1.number_input("Plazo temporal n (años):", min_value=1, max_value=max(1, omega_ef + 1 - x_b), value=min(20, max(1, omega_ef - x_b)), step=1, key="bio_n"))
@@ -165,13 +176,12 @@ with tab_bio:
 
             res_bio = probabilidades_supervivencia(tabla_act, x_b, n_b, m_dif=m_b)
 
-            k1, k2 = st.columns(2)
-            k1.metric(f"Supervivencia _{n_b}p_{x_b}", f"{res_bio['n_px']:.6f}")
-            k2.metric(f"Mortalidad _{n_b}q_{x_b}", f"{res_bio['n_qx']:.6f}")
-
-            k3, k4 = st.columns(2)
-            k3.metric(f"Muerte Diferida _{{{m_b}|{n_b}}}q_{x_b}", f"{res_bio['mn_qx']:.6f}")
-            k4.metric(f"Esperanza Curtata e_{x_b}  |  Completa e̊_{x_b}", f"{res_bio['ex_curtata']:.2f}  |  {res_bio['ex_completa']:.2f} años")
+            mostrar_kpis([
+                {"label": f"Supervivencia (n={n_b}, x={x_b})", "value": f"{res_bio['n_px']:.6f}", "sub": f"Probabilidad de sobrevivir {n_b} años"},
+                {"label": f"Mortalidad (n={n_b}, x={x_b})", "value": f"{res_bio['n_qx']:.6f}", "sub": f"Probabilidad de fallecer en {n_b} años"},
+                {"label": f"Muerte Diferida (m={m_b}, n={n_b})", "value": f"{res_bio['mn_qx']:.6f}", "sub": f"Fallecer entre edad {x_b + m_b} y {x_b + m_b + n_b}"},
+                {"label": f"Esperanza Completa (x={x_b})", "value": f"{res_bio['ex_completa']:.2f} años", "sub": f"Curtata e({x_b}) = {res_bio['ex_curtata']:.2f} años"},
+            ], max_por_fila=2)
 
             st.latex(
                 r"{}_{n}p_x = \frac{l_{x+n}}{l_x}, \qquad {}_{m|n}q_x = \frac{l_{x+m} - l_{x+m+n}}{l_x}, \qquad \mathring{e}_x \stackrel{\text{UDD}}{=} e_x + \frac{1}{2}"
@@ -179,7 +189,7 @@ with tab_bio:
 
     with cb2:
         with st.container(border=True):
-            header_tarjeta("Curva de Supervivencia l_x, Fallecimientos d_x y Escala Log-Mortalidad ln(q_x)")
+            header_tarjeta("Curva de Supervivencia l_x, Fallecimientos d_x y Log-Mortalidad")
             fig_b, (ax_l, ax_q) = plt.subplots(1, 2, figsize=(8.2, 4.1), dpi=110, facecolor=FONDO)
             for ax_i in (ax_l, ax_q):
                 ax_i.set_facecolor("#fbfdff")
@@ -250,14 +260,20 @@ with tab_bio:
 # ==============================================================================
 with tab_conm:
     with st.container(border=True):
-        header_tarjeta(f"Tabla de Funciones Conmutadas a Tasa Técnica i = {tasa_tec_pct:.2f}% (v = {conm_act['v']:.6f}, d = {conm_act['d']:.6f})")
+        header_tarjeta(f"Tabla de Funciones Conmutadas a Tasa Técnica i = {tasa_tec_pct:.2f}%")
+        mostrar_kpis([
+            {"label": "Tasa Técnica Anual (i)", "value": f"{tasa_tec_pct:.2f}%"},
+            {"label": "Factor de Descuento (v)", "value": f"{conm_act['v']:.6f}", "sub": "v = (1 + i)⁻¹"},
+            {"label": "Tasa de Descuento (d)", "value": f"{conm_act['d']:.6f}", "sub": "d = i / (1 + i)"},
+        ], max_por_fila=3)
         st.latex(
             r"D_x = v^x l_x, \quad N_x = \sum_{k \ge 0} D_{x+k}, \quad S_x = \sum_{k \ge 0} N_{x+k}, \quad "
             r"C_x = v^{x+1} d_x, \quad M_x = \sum_{k \ge 0} C_{x+k}, \quad R_x = \sum_{k \ge 0} M_{x+k}"
         )
+        err_ident = float(np.max(np.abs(conm_act["Mx"] + conm_act["d"] * conm_act["Nx"] - conm_act["Dx"])))
         st.info(
-            f"✅ **Identidad Actuarial Fundamental Verificada:** $M_x + d\\,N_x = D_x$ para toda edad $x \\in [0, {omega_ef}]$ "
-            f"(error numérico máximo: `{float(np.max(np.abs(conm_act['Mx'] + conm_act['d'] * conm_act['Nx'] - conm_act['Dx']))):.2e}`)."
+            "✅ **Identidad Actuarial Fundamental Verificada:** Mₓ + d·Nₓ = Dₓ para toda edad x ∈ [0, "
+            + str(omega_ef) + "] (error numérico máximo: `" + f"{err_ident:.2e}" + "`)."
         )
         filas_conm = [
             {
@@ -329,19 +345,22 @@ with tab_seg:
             )
 
             st.divider()
-            m1, m2 = st.columns(2)
-            m1.metric("Prima Única Neta (PUN = SA · A)", _moneda(res_seg["prima_unica_neta"]))
-            m2.metric("Factor Unitario A", f"{res_seg['a1_unitario']:.6f}")
-
+            kpis_seg = [
+                {"label": "Prima Única Neta (PUN)", "value": _moneda(res_seg["prima_unica_neta"]), "sub": f"SA = {_moneda(sa_seg)}"},
+                {"label": "Factor Unitario (A)", "value": f"{res_seg['a1_unitario']:.6f}", "sub": "VPA por unidad de SA"},
+            ]
             if not math.isnan(res_seg["var_unitaria"]):
-                m3, m4 = st.columns(2)
-                m3.metric("Segundo Momento Unitario ²A", f"{res_seg['a2_unitario']:.6f}")
-                m4.metric("Riesgo Individual σ(Z) por Póliza", _moneda(res_seg["desv_est_poliza"]))
+                kpis_seg.extend([
+                    {"label": "Segundo Momento (²A)", "value": f"{res_seg['a2_unitario']:.6f}", "sub": "Evaluado a v²"},
+                    {"label": "Riesgo Individual σ(Z)", "value": _moneda(res_seg["desv_est_poliza"]), "sub": "Desviación estándar por póliza"},
+                ])
+            mostrar_kpis(kpis_seg, max_por_fila=2)
+            if not math.isnan(res_seg["var_unitaria"]):
                 st.latex(r"\operatorname{Var}(Z) = SA^2 \cdot \left({}^{2}A - A^2\right), \qquad {}^{2}A\text{ evaluado a } v^2 = (1+i)^{-2}")
 
     with cs2:
         with st.container(border=True):
-            header_tarjeta("Sensibilidad de la Prima Única Neta respecto a la Edad de Emisión x")
+            header_tarjeta("Sensibilidad de la Prima Única Neta respecto a la Edad x")
             edades_grid = np.arange(0, max(2, omega_ef - (n_seg if "n años" in tipo_s else 0)), dtype=int)
             puns_grid = [
                 valuar_seguro(tabla_act, i_tec, tipo=tipo_s, x=int(xe), n=n_seg, m_dif=m_seg, suma_asegurada=sa_seg, continuo_udd=es_udd)["prima_unica_neta"]
@@ -369,7 +388,7 @@ with tab_anu:
 
             a3, a4, a5 = st.columns(3)
             x_an = int(a3.number_input("Edad (x):", min_value=0, max_value=omega_ef - 1, value=min(40, omega_ef - 1), step=1, key="anu_x"))
-            renta_an = float(a4.number_input("Renta Anual R ($):", min_value=100.0, value=120_000.0, step=10_000.0, format="%.2f", key="anu_R"))
+            renta_an = float(a4.number_input("Renta Anual R:", min_value=100.0, value=120_000.0, step=10_000.0, format="%.2f", key="anu_R"))
             frec_m_map = {"Anual (m=1)": 1, "Semestral (m=2)": 2, "Trimestral (m=4)": 4, "Mensual (m=12)": 12}
             m_frac = frec_m_map[a5.selectbox("Frecuencia m:", list(frec_m_map.keys()), index=3, key="anu_m_frac")]
 
@@ -383,17 +402,17 @@ with tab_anu:
             res_anu = valuar_anualidad(conm_act, x_an, n=n_an_p, m_dif=m_dif_an, anticipada=mod_an.startswith("Anticipada"), m_pagos_anio=m_frac)
 
             st.divider()
-            r1, r2 = st.columns(2)
-            r1.metric("Factor Unitario Anual", f"{res_anu['valor_anual']:.6f}")
-            r2.metric(f"Factor Fraccionario (m = {m_frac}, Woolhouse)", f"{res_anu['valor_fraccionario']:.6f}")
-            r3, r4 = st.columns(2)
-            r3.metric("Reserva / VPA Renta Anual", _moneda(renta_an * res_anu["valor_anual"]))
-            r4.metric(f"VPA Pagadera {m_frac} veces/año", _moneda(renta_an * res_anu["valor_fraccionario"]))
+            mostrar_kpis([
+                {"label": "Factor Unitario Anual", "value": f"{res_anu['valor_anual']:.6f}", "sub": mod_an},
+                {"label": f"Factor Fraccionario (m={m_frac})", "value": f"{res_anu['valor_fraccionario']:.6f}", "sub": "Aproximación de Woolhouse"},
+                {"label": "VPA Renta Anual", "value": _moneda(renta_an * res_anu["valor_anual"]), "sub": f"R = {_moneda(renta_an)}/año"},
+                {"label": f"VPA Fraccionaria ({m_frac}/año)", "value": _moneda(renta_an * res_anu["valor_fraccionario"]), "sub": f"Pago: {_moneda(renta_an / m_frac)}"},
+            ], max_por_fila=2)
             st.latex(r"\ddot{a}_x = \frac{N_x}{D_x}, \qquad \ddot{a}_x^{(m)} \approx \ddot{a}_x - \frac{m - 1}{2m}, \qquad A_x + d\,\ddot{a}_x = 1")
 
     with ca2:
         with st.container(border=True):
-            header_tarjeta("2. Cálculo de Prima Neta Nivelada (P) y Prima Comercial / de Tarifa (G)")
+            header_tarjeta("2. Prima Neta Nivelada (P) y Prima Comercial (G)")
             plan_p = st.selectbox(
                 "Plan de seguro:",
                 ["Ordinario de Vida Entera", "Temporal a n años", "Dotal Mixto a n años", "Dotal Puro a n años"],
@@ -401,7 +420,7 @@ with tab_anu:
             )
             p1, p2 = st.columns(2)
             x_pr = int(p1.number_input("Edad del asegurado (x):", min_value=0, max_value=omega_ef - 1, value=min(35, omega_ef - 1), step=1, key="pri_x"))
-            sa_pr = float(p2.number_input("Suma Asegurada ($):", min_value=1000.0, value=500_000.0, step=50_000.0, format="%.2f", key="pri_sa"))
+            sa_pr = float(p2.number_input("Suma Asegurada (SA):", min_value=1000.0, value=500_000.0, step=50_000.0, format="%.2f", key="pri_sa"))
 
             p3, p4 = st.columns(2)
             if plan_p.startswith("Ordinario"):
@@ -411,11 +430,11 @@ with tab_anu:
                 n_cob_pr = int(p3.number_input("Años de cobertura (n):", min_value=1, max_value=max(1, omega_ef + 1 - x_pr), value=min(20, max(1, omega_ef - x_pr)), step=1, key="pri_n"))
             h_pag_pr = int(p4.number_input("Plazo de pago de primas h (≤ n):", min_value=1, max_value=max(1, n_cob_pr), value=min(20 if plan_p.startswith("Ordinario") else n_cob_pr, max(1, n_cob_pr)), step=1, key="pri_h"))
 
-            subheader_tarjeta("Recargos para Prima Comercial de Tarifa (Equivalencia con Gastos)")
+            subheader_tarjeta("Recargos para Prima Comercial de Tarifa")
             g1, g2, g3 = st.columns(3)
-            adq_pct = float(g1.number_input("Adquisición inicial α (% de SA):", min_value=0.0, max_value=15.0, value=1.5, step=0.25, key="pri_adq"))
-            adm_pct = float(g2.number_input("Administración anual β (% de SA):", min_value=0.0, max_value=5.0, value=0.20, step=0.05, key="pri_adm"))
-            cob_pct = float(g3.number_input("Cobranza y utilidad γ (% de G):", min_value=0.0, max_value=60.0, value=12.0, step=1.0, key="pri_gam"))
+            adq_pct = float(g1.number_input("Adquisición α (% SA):", min_value=0.0, max_value=15.0, value=1.5, step=0.25, key="pri_adq"))
+            adm_pct = float(g2.number_input("Administración β (% SA):", min_value=0.0, max_value=5.0, value=0.20, step=0.05, key="pri_adm"))
+            cob_pct = float(g3.number_input("Cobranza γ (% G):", min_value=0.0, max_value=60.0, value=12.0, step=1.0, key="pri_gam"))
 
             res_pri = calcular_primas_niveladas(
                 tabla_act,
@@ -431,10 +450,11 @@ with tab_anu:
             )
 
             st.divider()
-            kp1, kp2, kp3 = st.columns(3)
-            kp1.metric("Prima Única Neta", _moneda(res_pri["prima_unica_neta"]))
-            kp2.metric("Prima Neta Nivelada (P)", _moneda(res_pri["prima_neta_anual"]))
-            kp3.metric("Prima Comercial / Tarifa (G)", _moneda(res_pri["prima_comercial_anual"]))
+            mostrar_kpis([
+                {"label": "Prima Única Neta (PUN)", "value": _moneda(res_pri["prima_unica_neta"]), "sub": "Pago único al inicio"},
+                {"label": "Prima Neta Nivelada (P)", "value": _moneda(res_pri["prima_neta_anual"]), "sub": f"Anual durante h = {h_pag_pr} años"},
+                {"label": "Prima Comercial / Tarifa (G)", "value": _moneda(res_pri["prima_comercial_anual"]), "sub": "Incluye gastos y recargos"},
+            ], max_por_fila=2)
             st.latex(r"P = \frac{SA \cdot A}{\ddot{a}_{x:\overline{h}|}}, \qquad G = \frac{SA \cdot \left(A + \alpha + \beta\,\ddot{a}_{\text{vig}}\right)}{(1 - \gamma)\,\ddot{a}_{x:\overline{h}|}}")
 
 
@@ -459,7 +479,7 @@ with tab_res:
         else:
             n_rv = int(rv3.number_input("Cobertura (n):", min_value=1, max_value=max_pl_rv, value=min(20, max_pl_rv), step=1, key="rv_n"))
         h_rv = int(rv4.number_input("Pagos (h ≤ n):", min_value=1, max_value=n_rv, value=min(n_rv if not plan_rv.startswith("Ordinario") else min(20, n_rv), n_rv), step=1, key="rv_h"))
-        sa_rv = float(rv5.number_input("Suma Asegurada ($):", min_value=1000.0, value=500_000.0, step=50_000.0, format="%.2f", key="rv_sa"))
+        sa_rv = float(rv5.number_input("Suma Asegurada (SA):", min_value=1000.0, value=500_000.0, step=50_000.0, format="%.2f", key="rv_sa"))
 
         res_rv = tabla_reservas(
             tabla_act,
@@ -472,10 +492,11 @@ with tab_res:
         )
         filas_rv = res_rv["filas"]
 
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Prima Neta Anual Nivelada (P)", _moneda(res_rv["prima_neta_anual"]))
-        m2.metric(f"Reserva Final en t = {res_rv['horizonte']}", _moneda(filas_rv[-1]["reserva_pros"]))
-        m3.metric("Máx | Prospectiva − Retrospectiva |", f"{res_rv['max_dif_pros_retro']:.2e}")
+        mostrar_kpis([
+            {"label": "Prima Neta Anual Nivelada (P)", "value": _moneda(res_rv["prima_neta_anual"]), "sub": f"Pagadera durante h = {h_rv} años"},
+            {"label": f"Reserva Final en t = {res_rv['horizonte']}", "value": _moneda(filas_rv[-1]["reserva_pros"]), "sub": plan_rv},
+            {"label": "Máx |Prospectiva − Retrospectiva|", "value": f"{res_rv['max_dif_pros_retro']:.2e}", "sub": "Equivalencia actuarial verificada"},
+        ], max_por_fila=3)
 
         gr1, gr2 = st.columns([1.2, 1.0], gap="large")
         with gr1:
@@ -545,15 +566,15 @@ with tab_res:
                 (
                     "Base Técnica y Plan Asegurado",
                     [
-                        f"- **Base biométrica:** {modelo_sel} ($\\omega = {omega_ef}$)",
-                        f"- **Tasa técnica anual:** $i = {tasa_tec_pct:.2f}\\%$, $v = {conm_act['v']:.6f}$, $d = {conm_act['d']:.6f}$",
-                        f"- **Contrato:** {plan_rv}, edad $x = {x_rv}$, cobertura $n = {res_rv['horizonte']}$, pagos $h = {res_rv['h_pagos']}$, $SA = {_moneda(sa_rv)}$",
+                        f"- **Base biométrica:** {modelo_sel} (ω = {omega_ef})",
+                        f"- **Tasa técnica anual:** i = {tasa_tec_pct:.2f}%, v = {conm_act['v']:.6f}, d = {conm_act['d']:.6f}",
+                        f"- **Contrato:** {plan_rv}, edad x = {x_rv}, cobertura n = {res_rv['horizonte']}, pagos h = {res_rv['h_pagos']}, SA = {_moneda(sa_rv)}",
                     ],
                 ),
                 (
                     "Prima Neta y Verificación de Reservas",
                     [
-                        f"- **Prima Neta Anual Nivelada ($P$):** `{_moneda(res_rv['prima_neta_anual'])}`",
+                        f"- **Prima Neta Anual Nivelada (P):** `{_moneda(res_rv['prima_neta_anual'])}`",
                         f"- **Diferencia máxima Prospectiva vs. Retrospectiva:** `{res_rv['max_dif_pros_retro']:.2e}`",
                         r"$$\; {}_{t}V^{\text{pros}} = \text{VPAB}_{x+t} - P\,\ddot{a}_{x+t:\overline{h-t}|} \equiv {}_{t}V^{\text{retro}} \;$$",
                     ],
@@ -569,8 +590,8 @@ with tab_res:
 # ==============================================================================
 with tab_riesgo:
     sub_pan, sub_rui = st.tabs([
-        "📦 1. Modelo Colectivo S = Σ Xⱼ (Recursión Exacta de Panjer) y Reaseguro Stop-Loss",
-        "📉 2. Proceso de Superávit y Teoría de la Ruina de Cramér–Lundberg",
+        "📦 1. Riesgo Colectivo (Panjer) y Stop-Loss",
+        "📉 2. Teoría de la Ruina (Cramér–Lundberg)",
     ])
 
     with sub_pan:
@@ -617,7 +638,6 @@ with tab_riesgo:
                 with cp2:
                     s_vals = res_pan["s"]
                     g_vals = res_pan["pmf"]
-                    # Recortar cola visual donde CDF > 0.9995 para legibilidad
                     idx_vis = min(len(s_vals), int(np.searchsorted(res_pan["cdf"], 0.999)) + 3)
                     s_vis, g_vis = s_vals[:idx_vis], g_vals[:idx_vis]
                     fig_p, ax_p = _lienzo_act(xlabel="Siniestralidad agregada S", ylabel="P(S = s)", titulo=f"Distribución Compuesta Exacta de S (Panjer — {fam_frec})")
@@ -631,11 +651,12 @@ with tab_riesgo:
                     mostrar_figura_segura(fig_p)
 
                 st.divider()
-                k1, k2, k3, k4 = st.columns(4)
-                k1.metric("Siniestro Esperado E[S]  ·  σ(S)", f"{res_pan['es_teo']:.3f}  ·  {res_pan['sds_teo']:.3f}")
-                k2.metric(f"VaR({alpha_pan*100:.1f}%)  |  TVaR({alpha_pan*100:.1f}%)", f"{res_pan['var_s']:.1f}  |  {res_pan['tvar_s']:.3f}")
-                k3.metric("Prima Pura Reaseguro E[S_ced]", f"{res_xl['prima_pura_cedida']:.4f} ({res_xl['pct_cedido']:.1f}%)")
-                k4.metric("Retención Neta Cedente E[S_ret]", f"{res_xl['esperanza_retenida']:.4f}")
+                mostrar_kpis([
+                    {"label": "Siniestro Esperado E[S]", "value": f"{res_pan['es_teo']:.4f}", "sub": f"Desv. estándar σ(S) = {res_pan['sds_teo']:.4f}"},
+                    {"label": f"VaR ({alpha_pan * 100:.1f}%)", "value": f"{res_pan['var_s']:.2f}", "sub": f"TVaR = {res_pan['tvar_s']:.4f}"},
+                    {"label": "Prima Pura Cedida E[S_ced]", "value": f"{res_xl['prima_pura_cedida']:.4f}", "sub": f"{res_xl['pct_cedido']:.1f}% de E[S]"},
+                    {"label": "Retención Neta E[S_ret]", "value": f"{res_xl['esperanza_retenida']:.4f}", "sub": f"Prioridad d = {ret_d}"},
+                ], max_por_fila=4)
             except Exception as exc_pan:
                 st.error("Verifique las probabilidades de severidad ingresadas: " + str(exc_pan))
 
@@ -662,13 +683,12 @@ with tab_riesgo:
                 res_ru = ruina_cramer_lundberg(modo_r, recargo_theta=theta_r, capital_u=cap_u, media_exp=med_exp_r, probs_sev=sev_r_vec)
                 st.latex(r"1 + (1 + \theta)\mu_X R = M_X(R), \qquad \psi(u) = P\!\left(\inf_{t \ge 0} U(t) < 0 \;\middle|\; U(0)=u\right) \le e^{-R u}")
 
-                m1, m2, m3 = st.columns(3)
-                m1.metric("Coeficiente de Lundberg (R)", f"{res_ru['R']:.6f}")
-                m2.metric(f"Cota Superior e^(-R·{cap_u:g})", f"{res_ru['cota_lundberg'] * 100:.3f}%")
-                m3.metric(
-                    "Probabilidad Exacta ψ(u)",
-                    f"{res_ru['psi_exacta'] * 100:.3f}%" if not math.isnan(res_ru["psi_exacta"]) else "Acotada por Lundberg",
-                )
+                psi_str = f"{res_ru['psi_exacta'] * 100:.3f}%" if not math.isnan(res_ru["psi_exacta"]) else "Acotada por Lundberg"
+                mostrar_kpis([
+                    {"label": "Coeficiente de Lundberg (R)", "value": f"{res_ru['R']:.6f}"},
+                    {"label": "Cota Superior de Lundberg", "value": f"{res_ru['cota_lundberg'] * 100:.3f}%", "sub": f"exp(−R · {cap_u:g})"},
+                    {"label": "Probabilidad Exacta ψ(u)", "value": psi_str, "sub": f"Capital inicial u = {cap_u:g}"},
+                ], max_por_fila=2)
 
             with cr2:
                 fig_ru, ax_ru = _lienzo_act(xlabel="Capital inicial u", ylabel="Probabilidad de Ruina ψ(u)", titulo=f"Decaimiento Exponencial de la Probabilidad de Ruina (θ = {theta_r*100:.0f}%)")
