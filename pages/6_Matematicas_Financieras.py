@@ -14,8 +14,19 @@ st.set_page_config(
     layout="wide",
 )
 
-from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
-from utils import gestionar_inventario_sidebar, inicializar_estado, mostrar_figura_segura, widget_exportar_reporte  # noqa: E402
+from estilos import (  # noqa: E402
+    cargar_estilos_globales,
+    encabezado_pagina,
+    header_tarjeta,
+    mostrar_kpis,
+    subheader_tarjeta,
+)
+from utils import (  # noqa: E402
+    gestionar_inventario_sidebar,
+    inicializar_estado,
+    mostrar_figura_segura,
+    widget_exportar_reporte,
+)
 
 cargar_estilos_globales()
 inicializar_estado()
@@ -33,6 +44,13 @@ SIMB_PESO = chr(36)
 
 def _moneda(valor: float) -> str:
     return f"{SIMB_PESO}{float(valor):,.2f}"
+
+
+def _fmt_dias(cantidad: int, adjetivo_sing: str = "", adjetivo_plur: str = "") -> str:
+    base = "1 día" if cantidad == 1 else f"{cantidad:,} días"
+    if adjetivo_sing:
+        return base + " " + (adjetivo_sing if cantidad == 1 else adjetivo_plur)
+    return base
 
 
 # Periodos por año para frecuencias de tasas y unidades de tiempo
@@ -201,10 +219,10 @@ gestionar_inventario_sidebar(
 tab_interes, tab_comparador, tab_tasas, tab_plazos, tab_anualidades, tab_bonos = st.tabs([
     "💰 1. Interés",
     "📊 2. Gráficas",
-    "🔄 3. Equivalencia de Tasas",
+    "🔄 3. Tasas",
     "📅 4. Fechas",
-    "🏦 5. Anualidades y Amortización",
-    "📜 6. Bonos y Proyectos (VPN / TIR)",
+    "🏦 5. Anualidades",
+    "📜 6. Bonos y VPN",
 ])
 
 # ------------------------------------------------------------------------------
@@ -245,12 +263,12 @@ with tab_interes:
                 C_val = st.number_input("Capital Inicial C:", min_value=0.01, value=10000.0, step=500.0, format="%.2f", key="in_C")
             else:
                 C_val = 0.0
-                
+
             if incognita != "Monto Futuro / Valor Final (M)":
                 M_val = st.number_input("Monto Futuro M:", min_value=0.01, value=15000.0, step=500.0, format="%.2f", key="in_M")
             else:
                 M_val = 0.0
-               
+
         with col_tasa:
             st.markdown("**2. Tasa de Interés**")
             if regimen == "Interés Compuesto":
@@ -274,7 +292,7 @@ with tab_interes:
                 tasa_pct = st.number_input("Valor de la tasa (%):", min_value=0.0, value=12.0, step=0.5, format="%.4f", key="in_tasa_val")
             else:
                 tasa_pct = 0.0
-                
+
         with col_tiempo:
             st.markdown("**3. Plazo / Tiempo**")
             unidad_tiempo = st.selectbox(
@@ -357,24 +375,31 @@ with tab_interes:
     else:
         I_generado = M_val - C_val
         tea_equiv = ((1.0 + i_per) ** m_tasa - 1.0) if regimen == "Interés Compuesto" else (i_per * m_tasa)
+        eti_tipo_tasa = (
+            "Nominal" if tipo_tasa.startswith("Nominal")
+            else ("Efectiva" if tipo_tasa.startswith("Efectiva") else "Simple")
+        )
 
         with st.container(border=True):
             header_tarjeta("Resultados y Homologación de Unidades")
 
-            m1, m2, m3, m4 = st.columns(4, gap="medium")
-            m1.metric("Capital Inicial (C)", _moneda(C_val))
-            m2.metric("Monto Futuro (M)", _moneda(M_val))
-            m3.metric("Interés Generado (I)", _moneda(I_generado))
-            if incognita == "Tiempo / Plazo (n)":
-                m4.metric(f"Plazo en {unidad_tiempo}", f"{tiempo_val:,.4f}")
-            else:
-                m4.metric(f"Tasa ({tipo_tasa[:8]}. {frec_tasa})", f"{tasa_pct:,.4f}%")
+            cuarto_kpi = (
+                {"label": f"Plazo en {unidad_tiempo}", "value": f"{tiempo_val:,.4f}", "sub": f"{t_anios:,.2f} años ({n_per:,.2f} {plur_tasa})"}
+                if incognita == "Tiempo / Plazo (n)"
+                else {"label": f"Tasa {eti_tipo_tasa} ({frec_tasa})", "value": f"{tasa_pct:,.4f}%", "sub": f"TEA equivalente: {tea_equiv * 100:.2f}%"}
+            )
+            mostrar_kpis([
+                {"label": "Capital Inicial (C)", "value": _moneda(C_val), "sub": regimen},
+                {"label": "Monto Futuro (M)", "value": _moneda(M_val), "sub": f"Plazo: {t_anios:,.2f} años"},
+                {"label": "Interés Generado (I)", "value": _moneda(I_generado), "sub": f"+{(I_generado / C_val * 100):.2f}% sobre C" if C_val > 0 else ""},
+                cuarto_kpi,
+            ], max_por_fila=4)
 
             st.info(
                 f"🔄 El plazo de **{tiempo_val:,.2f} {unidad_tiempo.lower()}** equivale a "
-                f"**{t_anios:,.2f} años**. "
-                f"La tasa aplicada por cada {sust_tasa} es **i = {i_per * 100:.2f}%** "
-                f"(equivalente a una tasa anual efectiva de **{tea_equiv * 100:.2f}%**)."
+                f"**{t_anios:,.2f} años** ({n_per:,.4f} {plur_tasa}). "
+                f"La tasa aplicada por cada {sust_tasa} es **i = {i_per * 100:.4f}%** "
+                f"(equivalente a una tasa anual efectiva de **{tea_equiv * 100:.4f}%**)."
             )
 
             if regimen == "Interés Compuesto":
@@ -536,19 +561,21 @@ with tab_tasas:
         sust_de, _, adj_de = INFO_FRECUENCIA[frec_destino]
 
         st.divider()
-        k1, k2, k3, k4 = st.columns(4, gap="medium")
-        k1.metric(f"Efectiva {frec_destino}", f"{i_per_dest * 100:.2f}% por {sust_de}")
-        k2.metric(f"Nominal Anual Cap. {frec_destino}", f"{j_nom_dest * 100:.2f}% anual")
-        k3.metric("Tasa Efectiva Anual (TEA)", f"{tea * 100:.2f}% anual")
-        k4.metric("Fuerza de Interés δ / Tasa Real", f"δ={delta_cont * 100:.2f}% · Real={tasa_real * 100:.2f}%")
+        mostrar_kpis([
+            {"label": f"Efectiva {frec_destino}", "value": f"{i_per_dest * 100:.4f}%", "sub": f"por {sust_de}"},
+            {"label": f"Nominal Anual ({frec_destino})", "value": f"{j_nom_dest * 100:.4f}%", "sub": "anual capitalizable"},
+            {"label": "Tasa Efectiva Anual (TEA)", "value": f"{tea * 100:.4f}%", "sub": "anual efectiva"},
+            {"label": "Fuerza de Interés (δ)", "value": f"{delta_cont * 100:.4f}%", "sub": "capitalización continua"},
+            {"label": "Tasa Real Anual (Fisher)", "value": f"{tasa_real * 100:.4f}%", "sub": f"neta con π = {inflacion_pct:.2f}%"},
+        ], max_por_fila=3)
 
         st.latex(
             r"1 + i = \left(1 + \frac{j^{(m)}}{m}\right)^m = \left(1 + i_k\right)^k = e^{\delta}"
         )
         st.success(
-            f"**Explicación:** Una tasa {adj_or} efectiva de **{i_per_or * 100:.2f}%** por {sust_or} "
-            f"produce el mismo rendimiento que una tasa efectiva {adj_de} de **{i_per_dest * 100:.2f}%** por {sust_de}, "
-            f"o una tasa nominal anual de **{j_nom_dest * 100:.2f}%** capitalizable {frec_destino.lower()}."
+            f"**Explicación:** Una tasa {adj_or} efectiva de **{i_per_or * 100:.4f}%** por {sust_or} "
+            f"produce el mismo rendimiento que una tasa efectiva {adj_de} de **{i_per_dest * 100:.4f}%** por {sust_de}, "
+            f"o una tasa nominal anual de **{j_nom_dest * 100:.4f}%** capitalizable {frec_destino.lower()}."
         )
 
         with st.expander("📋 Ver tabla de equivalencias en todas las frecuencias de capitalización"):
@@ -565,11 +592,11 @@ with tab_tasas:
             st.dataframe(pd.DataFrame(filas_eq), use_container_width=True, hide_index=True)
 
 # ------------------------------------------------------------------------------
-# PESTAÑA 4: CÁLCULO DE PLAZOS ENTRE FECHAS (EXACTO Y 30/360 ISDA)
+# PESTAÑA 4: CÁLCULO DE PLAZOS ENTRE FECHAS (EXACTO Y 30/360 US NASD)
 # ------------------------------------------------------------------------------
 with tab_plazos:
     with st.container(border=True):
-        header_tarjeta("Cálculo de Plazos entre Fechas (Tiempo Exacto vs. Tiempo Comercial 30/360 ISDA)")
+        header_tarjeta("Cálculo de Plazos entre Fechas (Tiempo Exacto vs. Comercial 30/360 US)")
 
         c_f1, c_f2 = st.columns(2, gap="large")
         with c_f1:
@@ -584,17 +611,21 @@ with tab_plazos:
             dias_360 = _dias_30_360_us(f_ini, f_fin)
 
             st.divider()
-            d1, d2, d3 = st.columns(3, gap="medium")
-            d1.metric("Tiempo Exacto (Actual)", f"{dias_exactos:,} días")
-            d2.metric("Tiempo Comercial (30/360 US NASD)", f"{dias_360:,} días")
-            d3.metric("Años Equivalentes (Actual/365 Fixed vs 30/360)", f"{dias_exactos / 365.0:.4f}  |  {dias_360 / 360.0:.4f}")
+            mostrar_kpis([
+                {"label": "Tiempo Exacto (Actual)", "value": _fmt_dias(dias_exactos), "sub": "Calendario real"},
+                {"label": "Tiempo Comercial (30/360 US)", "value": _fmt_dias(dias_360), "sub": "NASD Bond Basis"},
+                {"label": "Fracción de Año (Actual/365)", "value": f"{dias_exactos / 365.0:.6f}", "sub": "Base fija de 365 días"},
+                {"label": "Fracción de Año (30/360)", "value": f"{dias_360 / 360.0:.6f}", "sub": "Base comercial de 360 días"},
+            ], max_por_fila=4)
 
+            txt_real = _fmt_dias(dias_exactos, "real", "reales")
+            txt_com = _fmt_dias(dias_360, "comercial", "comerciales")
             st.markdown(
-                f"| Convención | Días Contabilizados | Base Anual | Fracción de Año (t) |\n"
-                f"|---|---|---|---|\n"
-                f"| **Actual / 365 Fixed ( Inglés )** | `{dias_exactos}` días reales | `365` días fijos | `{dias_exactos / 365.0:.6f}` |\n"
-                f"| **Bancario / Mercado de Dinero (Actual/360)** | `{dias_exactos}` días reales | `360` días | `{dias_exactos / 360.0:.6f}` |\n"
-                f"| **30 / 360 US (NASD Bond Basis)** | `{dias_360}` días comerciales | `360` días | `{dias_360 / 360.0:.6f}` |"
+                "| Convención | Días Contabilizados | Base Anual | Fracción de Año (t) |\n"
+                "|---|---|---|---|\n"
+                "| **Actual / 365 Fixed (Inglés)** | `" + txt_real + "` | `365 días fijos` | `" + f"{dias_exactos / 365.0:.6f}" + "` |\n"
+                "| **Bancario / Mercado de Dinero (Actual/360)** | `" + txt_real + "` | `360 días` | `" + f"{dias_exactos / 360.0:.6f}" + "` |\n"
+                "| **30 / 360 US (NASD Bond Basis)** | `" + txt_com + "` | `360 días` | `" + f"{dias_360 / 360.0:.6f}" + "` |"
             )
 
 # ------------------------------------------------------------------------------
@@ -602,8 +633,8 @@ with tab_plazos:
 # ------------------------------------------------------------------------------
 with tab_anualidades:
     sub_an1, sub_an2 = st.tabs([
-        "🏦 1. Anualidades Constantes y Tabla de Amortización",
-        "📈 2. Anualidades Variables (Aritmética, Geométrica y Perpetuidad)",
+        "🏦 1. Constantes y Amortización",
+        "📈 2. Variables y Perpetuidades",
     ])
 
     with sub_an1:
@@ -675,17 +706,18 @@ with tab_anualidades:
                     vp_calc = R_calc * a_ni * factor_ant
 
             st.divider()
-            m1, m2, m3, m4 = st.columns(4, gap="medium")
-            m1.metric("Pago Periódico / Renta (R)", _moneda(R_calc))
-            m2.metric("Valor Presente (VP)", _moneda(vp_calc))
-            m3.metric("Valor Futuro / Monto (VF)", _moneda(vf_calc))
-            m4.metric("Tasa Efectiva por Periodo", f"{i_an * 100:.4f}%")
+            mostrar_kpis([
+                {"label": "Pago Periódico / Renta (R)", "value": _moneda(R_calc), "sub": f"{n_an} pagos ({frec_an.lower()})"},
+                {"label": "Valor Presente (VP)", "value": _moneda(vp_calc), "sub": modalidad_an},
+                {"label": "Valor Futuro / Monto (VF)", "value": _moneda(vf_calc), "sub": f"Total pagado: {_moneda(R_calc * n_an)}"},
+                {"label": "Tasa Efectiva del Periodo", "value": f"{i_an * 100:.4f}%", "sub": f"Frecuencia {frec_an.lower()}"},
+            ], max_por_fila=4)
 
             subheader_tarjeta("Tabla de Amortización de la Deuda (VP)")
             if modalidad_an.startswith("Anticipada"):
                 st.caption(
-                    "ℹ️ **Modalidad Anticipada:** El pago $k$ se realiza al **inicio** del periodo $k$ (instante $t = k - 1$). "
-                    "Por ello, el pago 1 ocurre en $t = 0$ sin generar intereses y amortiza directamente el principal."
+                    "ℹ️ **Modalidad Anticipada:** El pago k se realiza al **inicio** del periodo k (instante t = k − 1). "
+                    "Por ello, el pago 1 ocurre en t = 0 sin generar intereses y amortiza directamente el principal."
                 )
             filas_am = [{
                 "Periodo": 0,
@@ -761,10 +793,11 @@ with tab_anualidades:
                 vp_var = p_base * a_ni + (Q_inc / i_v) * (a_ni - n_v * ((1.0 + i_v) ** (-n_v)))
                 vf_var = vp_var * ((1.0 + i_v) ** n_v)
                 st.divider()
-                v1, v2, v3 = st.columns(3, gap="medium")
-                v1.metric("Valor Presente (VP)", _moneda(vp_var))
-                v2.metric("Valor Futuro (VF)", _moneda(vf_var))
-                v3.metric("Último Pago en t = n", _moneda(p_base + (n_v - 1) * Q_inc))
+                mostrar_kpis([
+                    {"label": "Valor Presente (VP)", "value": _moneda(vp_var)},
+                    {"label": "Valor Futuro (VF)", "value": _moneda(vf_var)},
+                    {"label": f"Último Pago (t = {n_v})", "value": _moneda(p_base + (n_v - 1) * Q_inc)},
+                ], max_por_fila=3)
                 st.latex(r"VP = P\,a_{\overline{n}|i} + \frac{Q}{i}\left(a_{\overline{n}|i} - n(1+i)^{-n}\right)")
 
             elif tipo_var.startswith("2."):
@@ -775,10 +808,11 @@ with tab_anualidades:
                     vp_var = p_base * (1.0 - ((1.0 + g_v) / (1.0 + i_v)) ** n_v) / (i_v - g_v)
                 vf_var = vp_var * ((1.0 + i_v) ** n_v)
                 st.divider()
-                v1, v2, v3 = st.columns(3, gap="medium")
-                v1.metric("Valor Presente (VP)", _moneda(vp_var))
-                v2.metric("Valor Futuro (VF)", _moneda(vf_var))
-                v3.metric("Último Pago en t = n", _moneda(p_base * ((1.0 + g_v) ** (n_v - 1))))
+                mostrar_kpis([
+                    {"label": "Valor Presente (VP)", "value": _moneda(vp_var)},
+                    {"label": "Valor Futuro (VF)", "value": _moneda(vf_var)},
+                    {"label": f"Último Pago (t = {n_v})", "value": _moneda(p_base * ((1.0 + g_v) ** (n_v - 1)))},
+                ], max_por_fila=3)
                 st.latex(r"VP = R_1 \cdot \frac{1 - \left(\frac{1+g}{1+i}\right)^n}{i - g}")
 
             else:
@@ -788,9 +822,10 @@ with tab_anualidades:
                 else:
                     vp_perp = p_base / (i_v - g_perp)
                     st.divider()
-                    v1, v2 = st.columns(2, gap="medium")
-                    v1.metric("Valor Presente Perpetuidad Vencida", _moneda(vp_perp))
-                    v2.metric("Valor Presente Perpetuidad Anticipada", _moneda(vp_perp * (1.0 + i_v)))
+                    mostrar_kpis([
+                        {"label": "Valor Presente Perpetuidad Vencida", "value": _moneda(vp_perp)},
+                        {"label": "Valor Presente Perpetuidad Anticipada", "value": _moneda(vp_perp * (1.0 + i_v))},
+                    ], max_por_fila=2)
                     st.latex(r"VP_{\infty} = \frac{R_1}{i - g}")
 
 # ------------------------------------------------------------------------------
@@ -798,8 +833,8 @@ with tab_anualidades:
 # ------------------------------------------------------------------------------
 with tab_bonos:
     t_bono, t_vpn = st.tabs([
-        "📜 1. Valuación de Bonos, Duración y Convexidad",
-        "🚀 2. Evaluación de Proyectos (VPN y TIR)",
+        "📜 1. Bonos (Duración y Convexidad)",
+        "🚀 2. Proyectos (VPN y TIR)",
     ])
 
     with t_bono:
@@ -843,16 +878,12 @@ with tab_bonos:
             convexidad_anios = float(np.sum(ts_b * (ts_b + 1.0) * vp_flujos) / (precio_bono * ((1.0 + y_b) ** 2) * (m_bono ** 2)))
 
             st.divider()
-            m1, m2, m3, m4 = st.columns(4, gap="medium")
-            m1.metric("Precio Sucio / Presente (P)", _moneda(precio_bono))
-            m2.metric(
-                "Duración de Macaulay",
-                f"{dur_mac_anios:.4f} años",
-                delta=f"{dur_mac_per:.4f} per." if m_bono > 1 else None,
-                delta_color="off",
-            )
-            m3.metric("Duración Modificada (D* anual)", f"{dur_mod_anios:.4f} años")
-            m4.metric("Convexidad (anual²)", f"{convexidad_anios:.4f}")
+            mostrar_kpis([
+                {"label": "Precio Presente (P)", "value": _moneda(precio_bono), "sub": f"Cupón: {_moneda(cupon_C)}"},
+                {"label": "Duración de Macaulay", "value": f"{dur_mac_anios:.4f} años", "sub": f"{dur_mac_per:.4f} periodos cupón" if m_bono > 1 else "Base anual"},
+                {"label": "Duración Modificada (D*)", "value": f"{dur_mod_anios:.4f} años", "sub": "Sensibilidad ante Δy"},
+                {"label": "Convexidad", "value": f"{convexidad_anios:.4f}", "sub": "años²"},
+            ], max_por_fila=4)
 
             y_tope = max(0.06 / m_bono, y_b * 2.5)
             ys_grid = np.linspace(0.0, y_tope, 160)
@@ -912,13 +943,19 @@ with tab_bonos:
                     tir_val = tirs_no_neg[0] if tirs_no_neg else (tirs_reales[0] if tirs_reales else None)
 
                     st.divider()
-                    p1, p2, p3 = st.columns(3, gap="medium")
-                    p1.metric("Valor Presente Neto (VPN)", _moneda(vpn_val), delta="Viable (VPN > 0)" if vpn_val > 0 else ("Indiferente (VPN = 0)" if abs(vpn_val) < 1e-6 else "No Viable"))
-                    p2.metric(
-                        "Tasa Interna de Retorno (TIR)",
-                        ("Múltiples (" + f"{len(tirs_reales)})" if len(tirs_reales) > 1 else (f"{tir_val * 100:.4f}%" if tir_val is not None else "N/D")),
+                    sub_vpn = (
+                        "+ Viable (VPN > 0)" if vpn_val > 1e-6
+                        else ("Indiferente (VPN = 0)" if abs(vpn_val) <= 1e-6 else "- No Viable (VPN < 0)")
                     )
-                    p3.metric("Índice de Rentabilidad (IR)", ir_str)
+                    tir_mostrar = (
+                        f"Múltiples ({len(tirs_reales)})" if len(tirs_reales) > 1
+                        else (f"{tir_val * 100:.4f}%" if tir_val is not None else "N/D")
+                    )
+                    mostrar_kpis([
+                        {"label": "Valor Presente Neto (VPN)", "value": _moneda(vpn_val), "sub": sub_vpn},
+                        {"label": "Tasa Interna de Retorno (TIR)", "value": tir_mostrar, "sub": f"TREMA k = {tasa_k_pct:.2f}%"},
+                        {"label": "Índice de Rentabilidad (IR)", "value": ir_str, "sub": f"VP ingresos: {_moneda(vp_ingresos)}"},
+                    ], max_por_fila=3)
 
                     if len(tirs_reales) > 1:
                         lista_tirs = ", ".join(f"{r_i * 100:.2f}%" for r_i in tirs_reales)
@@ -952,16 +989,16 @@ with tab_bonos:
                             (
                                 "Valuación de Bono y Medidas de Sensibilidad",
                                 [
-                                    f"- **Valor Nominal ($F$):** `{_moneda(vn_bono)}` · **Cupones restantes ($n$):** `{n_cupones}` ($m = {m_bono}$/año)",
-                                    f"- **Precio del Bono ($P$):** `{_moneda(precio_bono)}`",
-                                    f"- **Duración de Macaulay:** `{dur_mac_anios:.4f}` años · **Duración Modificada ($D^*$):** `{dur_mod_anios:.4f}` · **Convexidad:** `{convexidad_anios:.4f}`",
+                                    f"- **Valor Nominal (F):** `{_moneda(vn_bono)}` · **Cupones restantes (n):** `{n_cupones}` (m = {m_bono}/año)",
+                                    f"- **Precio del Bono (P):** `{_moneda(precio_bono)}`",
+                                    f"- **Duración de Macaulay:** `{dur_mac_anios:.4f}` años · **Duración Modificada (D*):** `{dur_mod_anios:.4f}` · **Convexidad:** `{convexidad_anios:.4f}`",
                                 ],
                             ),
                             (
                                 "Evaluación de Proyecto de Inversión",
                                 [
-                                    f"- **Flujos ($CF_0, \\dots, CF_n$):** `{cfs}` · **TREMA ($k$):** `{tasa_k_pct:.2f}%`",
-                                    f"- **Valor Presente Neto ($\\operatorname{{VPN}}$):** `{_moneda(vpn_val)}` · **Índice de Rentabilidad:** `{ir_str}`",
+                                    f"- **Flujos (CF₀, …, CFₙ):** `{cfs}` · **TREMA (k):** `{tasa_k_pct:.2f}%`",
+                                    f"- **Valor Presente Neto (VPN):** `{_moneda(vpn_val)}` · **Índice de Rentabilidad:** `{ir_str}`",
                                     f"- **Raíces TIR reales detectadas:** `{[round(r * 100, 4) for r in tirs_reales]}` %",
                                 ],
                             ),
