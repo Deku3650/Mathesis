@@ -10,7 +10,13 @@ from sympy.ntheory.modular import crt
 
 st.set_page_config(page_title="Álgebra Superior - MATHESIS", page_icon="🔢", layout="wide")
 
-from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
+from estilos import (  # noqa: E402
+    cargar_estilos_globales,
+    encabezado_pagina,
+    header_tarjeta,
+    mostrar_kpis,
+    subheader_tarjeta,
+)
 from utils import (  # noqa: E402
     calcular_con_limite,
     gestionar_inventario_sidebar,
@@ -128,24 +134,31 @@ gestionar_inventario_sidebar(
 # PESTAÑAS PRINCIPALES
 # ==============================================================================
 tab_comb, tab_mcd, tab_euclides, tab_congruencias, tab_complejos, tab_polinomios = st.tabs([
-    "🎲 1. Combinatoria y Binomio",
-    "🔍 2. MCD, mcm y Primos",
-    "➗ 3. Algoritmo de Euclides",
-    "🕰️ 4. Congruencias Lineales",
-    "🧭 5. Números Complejos",
-    "📈 6. Polinomios y Raíces",
+    "🎲 1. Combinatoria",
+    "🔍 2. MCD y mcm",
+    "➗ 3. Euclides",
+    "🕰️ 4. Congruencias",
+    "🧭 5. Complejos",
+    "📈 6. Polinomios",
 ])
 
 # ------------------------------------------------------------------------------
-# PESTAÑA 1: Combinatoria y Teorema del Binomio de Newton
+# PESTAÑA 1: Combinatoria y Teorema del Binomio de Newton (en sub-pestañas amplias)
 # ------------------------------------------------------------------------------
 with tab_comb:
-    c_cb1, c_cb2 = st.columns(2, gap="large")
-    with c_cb1:
+    sub_conteo, sub_binomio = st.tabs([
+        "🎲 Análisis Combinatorio (Conteo)",
+        "📐 Binomio de Newton (a·x + b·y)ⁿ",
+    ])
+
+    with sub_conteo:
         with st.container(border=True):
             header_tarjeta("Calculadora de Análisis Combinatorio")
-            n_comb = int(st.number_input("Total de elementos disponibles (n):", min_value=0, max_value=500, value=6, step=1, key="cb_n"))
-            k_comb = int(st.number_input("Elementos a elegir / ordenar (k):", min_value=0, max_value=500, value=3, step=1, key="cb_k"))
+            c_n, c_k = st.columns(2, gap="large")
+            with c_n:
+                n_comb = int(st.number_input("Total de elementos disponibles (n):", min_value=0, max_value=500, value=6, step=1, key="cb_n"))
+            with c_k:
+                k_comb = int(st.number_input("Elementos a elegir / ordenar (k):", min_value=0, max_value=500, value=3, step=1, key="cb_k"))
 
             def _fmt_big(val):
                 if val is None:
@@ -161,20 +174,27 @@ with tab_comb:
             ord_rep = (n_comb ** k_comb) if (n_comb == 0 or k_comb == 0 or k_comb * math.log10(max(n_comb, 1)) <= 300) else None
             comb_rep = math.comb(n_comb + k_comb - 1, k_comb) if (n_comb > 0 or k_comb == 0) else 0
 
-            st.markdown(
-                f"| Modelo de Conteo | Fórmula | ¿Importa el orden? | ¿Con repetición? | Resultado |\n"
-                f"|---|---|---|---|---|\n"
-                f"| **Permutaciones ($P_n$)** | $n!$ | Sí | No | `{_fmt_big(perm_n)}` |\n"
-                f"| **Ordenaciones ($O_n^k$)** | $\\frac{{n!}}{{(n-k)!}}$ | Sí | No | `{_fmt_big(ord_nk)}` |\n"
-                f"| **Ordenaciones con rep.** | $n^k$ | Sí | Sí | `{_fmt_big(ord_rep)}` |\n"
-                f"| **Combinaciones ($\\binom{{n}}{{k}}$)** | $\\frac{{n!}}{{k!(n-k)!}}$ | No | No | `{_fmt_big(comb_nk)}` |\n"
-                f"| **Combinaciones con rep.** | $\\binom{{n+k-1}}{{k}}$ | No | Sí | `{_fmt_big(comb_rep)}` |"
-            )
+            mostrar_kpis([
+                {"label": f"Permutaciones P({n_comb})", "value": _fmt_big(perm_n), "sub": "n! (importa el orden)"},
+                {"label": f"Ordenaciones O({n_comb}, {k_comb})", "value": _fmt_big(ord_nk), "sub": "Sin repetición"},
+                {"label": f"Combinaciones C({n_comb}, {k_comb})", "value": _fmt_big(comb_nk), "sub": "Sin orden ni repetición"},
+            ], max_por_fila=3)
 
-    with c_cb2:
+            tabla_comb = (
+                "| Modelo de Conteo | Fórmula | ¿Importa el orden? | ¿Con repetición? | Resultado |\n"
+                "|---|---|---|---|---|\n"
+                "| **Permutaciones (Pₙ)** | $n!$ | Sí | No | `" + _fmt_big(perm_n) + "` |\n"
+                "| **Ordenaciones (Oₙᵏ)** | $\\frac{n!}{(n-k)!}$ | Sí | No | `" + _fmt_big(ord_nk) + "` |\n"
+                "| **Ordenaciones con rep.** | $n^k$ | Sí | Sí | `" + _fmt_big(ord_rep) + "` |\n"
+                "| **Combinaciones C(n, k)** | $\\frac{n!}{k!(n-k)!}$ | No | No | `" + _fmt_big(comb_nk) + "` |\n"
+                "| **Combinaciones con rep.** | $\\binom{n+k-1}{k}$ | No | Sí | `" + _fmt_big(comb_rep) + "` |"
+            )
+            st.markdown(tabla_comb)
+
+    with sub_binomio:
         with st.container(border=True):
             header_tarjeta("Teorema del Binomio de Newton (a·x + b·y)ⁿ")
-            b1, b2, b3 = st.columns(3)
+            b1, b2, b3 = st.columns(3, gap="medium")
             coef_a = b1.text_input("Coeficiente a:", value="2", key="bin_a")
             coef_b = b2.text_input("Coeficiente b:", value="-1", key="bin_b")
             exp_n = int(b3.number_input("Exponente entero n:", min_value=0, max_value=12, value=4, step=1, key="bin_n"))
@@ -188,9 +208,10 @@ with tab_comb:
                 desarrollo = sp.expand(binom_expr)
                 termino_k = sp.simplify(sp.binomial(exp_n, k_term) * (a_s * x_s) ** (exp_n - k_term) * (b_s * y_s) ** k_term)
 
-                st.markdown("**Desarrollo algebraico completo:**")
+                subheader_tarjeta("Desarrollo Algebraico Completo")
                 st.latex(sp.latex(binom_expr) + " = " + sp.latex(desarrollo))
-                st.markdown(f"**Término $T_{{{k_term + 1}}}$ (para $k = {k_term}$):**")
+
+                subheader_tarjeta("Término Específico T_" + str(k_term + 1) + " (para k = " + str(k_term) + ")")
                 st.latex(
                     "T_{" + str(k_term + 1) + r"} = \binom{" + str(exp_n) + "}{" + str(k_term) + "} ("
                     + sp.latex(a_s * x_s) + ")^{" + str(exp_n - k_term) + "} (" + sp.latex(b_s * y_s) + ")^{" + str(k_term) + "} = "
@@ -223,11 +244,10 @@ with tab_mcd:
                     nota_coprimos = " — ¡Son coprimos (primos relativos) entre sí!" if resultado_mcd == 1 else ""
                     st.success("**Números analizados:** `" + ", ".join(str(x) for x in lista_numeros) + "`" + nota_coprimos)
 
-                    col1, col2 = st.columns(2, gap="large")
-                    with col1:
-                        st.metric("Máximo Común Divisor (MCD)", f"{resultado_mcd:,}")
-                    with col2:
-                        st.metric("Mínimo Común Múltiplo (mcm)", f"{resultado_mcm:,}")
+                    mostrar_kpis([
+                        {"label": "Máximo Común Divisor (MCD)", "value": f"{resultado_mcd:,}"},
+                        {"label": "Mínimo Común Múltiplo (mcm)", "value": f"{resultado_mcm:,}"},
+                    ], max_por_fila=2)
 
                     st.divider()
                     c_f1, c_f2 = st.columns(2, gap="large")
@@ -235,10 +255,9 @@ with tab_mcd:
                         subheader_tarjeta("Descomposición canónica en primos")
                         for n_val in unicos_ordenados:
                             divs_n = sp.divisors(n_val)
-                            st.latex(
-                                str(n_val) + " = " + _formatear_factores(n_val)
-                                + r" \quad \text{(" + str(len(divs_n)) + r" divisores, } \varphi(" + str(n_val) + ")=" + str(int(sp.totient(n_val))) + ")"
-                            )
+                            phi_n = int(sp.totient(n_val))
+                            st.latex(str(n_val) + " = " + _formatear_factores(n_val))
+                            st.caption(f"• {len(divs_n)} divisores positivos · Función totiente de Euler φ({n_val}) = {phi_n}")
                     with c_f2:
                         subheader_tarjeta("Factorización de MCD y mcm")
                         st.latex(r"\operatorname{MCD} = " + _formatear_factores(resultado_mcd))
@@ -252,7 +271,7 @@ with tab_mcd:
 with tab_euclides:
     with st.container(border=True):
         header_tarjeta("Algoritmo de Euclides Extendido e Identidad de Bézout")
-        st.markdown("Calcula el **MCD(a, b)**, las divisiones sucesivas (**D = d·q + r**) y los coeficientes enteros $(x, y)$ tales que **a·x + b·y = MCD(a, b)**.")
+        st.markdown("Calcula el **MCD(a, b)**, las divisiones sucesivas (**D = d·q + r**) y los coeficientes enteros (x, y) tales que **a·x + b·y = MCD(a, b)**.")
 
         col1, col2 = st.columns(2, gap="large")
         with col1:
@@ -536,14 +555,18 @@ with tab_polinomios:
         if _TIENE_TECLADO:
             usar_kb_poly = st.toggle("⌨️ Escribir polinomio con Teclado Matemático", value=False, key="poly_kb_tog")
 
-        c_pol, c_div = st.columns([2, 1], gap="large")
-        with c_pol:
-            if usar_kb_poly:
-                lat_p = teclado_matematico("kb_poly_alg", valor_inicial=r"x^{3}-6x^{2}+11x-6", acoplado=True)
-            else:
+        lat_p = ""
+        str_p = ""
+        if usar_kb_poly:
+            st.caption("Escribe P(x) en variable x y pulsa **↵**:")
+            lat_p = teclado_matematico("kb_poly_alg", layout="edo", valor_inicial=r"x^{3}-6x^{2}+11x-6", acoplado=False)
+            c_ruffini = st.number_input("Evaluar / Dividir entre (x − c) con c =", value=2.0, step=1.0, key="ruf_c_kb")
+        else:
+            c_pol, c_div = st.columns([2, 1], gap="large")
+            with c_pol:
                 str_p = st.text_input("Polinomio P(x) en variable x:", value="x^3 - 6*x^2 + 11*x - 6")
-        with c_div:
-            c_ruffini = st.number_input("Evaluar / Dividir entre (x − c) con c =", value=2.0, step=1.0)
+            with c_div:
+                c_ruffini = st.number_input("Evaluar / Dividir entre (x − c) con c =", value=2.0, step=1.0, key="ruf_c_txt")
 
         if st.button("🧮 Analizar Polinomio Completo", use_container_width=True):
             try:
@@ -558,7 +581,7 @@ with tab_polinomios:
                         st.error("El polinomio debe depender únicamente de la variable x.")
                         st.stop()
                     if sp.simplify(expr_p) == 0:
-                        st.info("El polinomio nulo $P(x) \\equiv 0$ tiene grado $-\\infty$: todo $x \\in \\mathbb{C}$ es raíz.")
+                        st.info("El polinomio nulo P(x) ≡ 0 tiene grado −∞: todo x ∈ ℂ es raíz.")
                         st.stop()
                     P = sp.Poly(sp.expand(expr_p), x_sym)
                     grado = int(P.degree())
@@ -574,7 +597,8 @@ with tab_polinomios:
                         c1, c2 = st.columns(2, gap="large")
                         with c1:
                             subheader_tarjeta("Forma Expandida y Factorizada")
-                            st.latex("P(x) = " + sp.latex(P.as_expr()) + r" \quad (\text{Grado }" + str(grado) + ")")
+                            st.latex("P(x) = " + sp.latex(P.as_expr()))
+                            st.caption(f"Grado del polinomio: {grado}")
                             fac_p = calcular_con_limite(sp.factor, args=(P.as_expr(),), timeout=6)
                             st.latex("P(x) = " + sp.latex(fac_p))
                         with c2:
@@ -585,7 +609,8 @@ with tab_polinomios:
                                 raices_mult = calcular_con_limite(sp.roots, args=(P,), timeout=6)
                                 if raices_mult:
                                     for r_val, mult in raices_mult.items():
-                                        st.latex("x = " + sp.latex(r_val) + r" \quad (\text{multiplicidad }" + str(mult) + ")")
+                                        st.latex("x = " + sp.latex(r_val))
+                                        st.caption(f"• Multiplicidad algebraica: {mult}")
                                 else:
                                     raices_num = calcular_con_limite(P.nroots, timeout=6)
                                     for rn in raices_num:
@@ -612,7 +637,6 @@ with tab_polinomios:
 
                     with t_p_desc:
                         if grado >= 1 and all(c.is_real for c in coefs):
-                            # Variaciones de signo para Descartes
                             def _cambios_signo(pol_expr):
                                 p_poly = sp.Poly(sp.expand(pol_expr), x_sym)
                                 cs_no_cero = [float(sp.N(c)) for c in p_poly.all_coeffs() if c != 0]
@@ -626,13 +650,14 @@ with tab_polinomios:
                             suma_raices = sp.simplify(-coefs[1] / coefs[0])
                             prod_raices = sp.simplify(((-1) ** grado) * coefs[-1] / coefs[0])
 
-                            st.markdown(
-                                f"| Teorema / Propiedad | Resultado |\n|---|---|\n"
-                                f"| **Regla de Descartes (Raíces Reales Positivas)** | {cambios_pos} cambio(s) de signo → puede tener `{pos_posibles}` raíz/raíces positivas |\n"
-                                f"| **Regla de Descartes (Raíces Reales Negativas)** | {cambios_neg} cambio(s) en $P(-x)$ → puede tener `{neg_posibles}` raíz/raíces negativas |\n"
-                                f"| **Cardano-Vieta: Suma de las {grado} raíces ($\\sum r_i$)** | ${sp.latex(suma_raices)}$ ($-a_{{n-1}}/a_n$) |\n"
-                                f"| **Cardano-Vieta: Producto de las {grado} raíces ($\\prod r_i$)** | ${sp.latex(prod_raices)}$ ($(-1)^n a_0 / a_n$) |"
+                            tabla_desc = (
+                                "| Teorema / Propiedad | Resultado |\n|---|---|\n"
+                                "| **Regla de Descartes (Raíces Positivas)** | " + str(cambios_pos) + " cambio(s) de signo → posibles: `" + str(pos_posibles) + "` |\n"
+                                "| **Regla de Descartes (Raíces Negativas)** | " + str(cambios_neg) + " cambio(s) en P(−x) → posibles: `" + str(neg_posibles) + "` |\n"
+                                "| **Cardano-Vieta: Suma de las " + str(grado) + " raíces** | $" + sp.latex(suma_raices) + "$ (−aₙ₋₁ / aₙ) |\n"
+                                "| **Cardano-Vieta: Producto de las " + str(grado) + " raíces** | $" + sp.latex(prod_raices) + "$ ((−1)ⁿ a₀ / aₙ) |"
                             )
+                            st.markdown(tabla_desc)
                         else:
                             st.info("La Regla de Descartes y Cardano-Vieta requieren un polinomio de grado ≥ 1 con coeficientes reales.")
             except Exception as e:
