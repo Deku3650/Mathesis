@@ -13,7 +13,13 @@ st.set_page_config(
     layout="wide",
 )
 
-from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
+from estilos import (  # noqa: E402
+    cargar_estilos_globales,
+    encabezado_pagina,
+    header_tarjeta,
+    mostrar_kpis,
+    subheader_tarjeta,
+)
 from interprete_latex import ErrorLatex, ErrorNoSoportado, latex_a_sympy, leer_en_espanol  # noqa: E402
 from teclado_matematico import teclado_matematico  # noqa: E402
 from utils import (  # noqa: E402
@@ -205,7 +211,6 @@ def _retrato_2d_real(P_trans, lams, lim=4.0, xl="y₁", yl="y₂", titulo="", et
     lam2 = float(sp.N(lams[1]))
     P_np = np.array(P_trans, dtype=float)
 
-    # Normalizar columnas de P_np si son muy grandes para mantener una ventana limpia
     n0 = np.linalg.norm(P_np[:, 0]) or 1.0
     n1 = np.linalg.norm(P_np[:, 1]) or 1.0
     P_vis = np.column_stack([P_np[:, 0] / n0 * 2.0, P_np[:, 1] / n1 * 2.0]) if max(n0, n1) > 4.0 else P_np
@@ -217,7 +222,6 @@ def _retrato_2d_real(P_trans, lams, lim=4.0, xl="y₁", yl="y₂", titulo="", et
     _dibujar_subespacio_invariante(ax, P_vis[:, 1], lam2, lim_eff, eti_ejes[1], color=LIMA_EJE)
     ax.plot([0], [0], "o", color=ROJO, ms=6, zorder=8)
 
-    # Reescalado positivo del tiempo: conserva exactamente las curvas geométricas sin desbordar exp()
     max_l = max(abs(lam1), abs(lam2), 1e-6)
     l1_n, l2_n = lam1 / max_l, lam2 / max_l
     taus = np.linspace(-2.3, 2.3, 180)
@@ -259,7 +263,6 @@ def _retrato_2d_complejo(a_re, b_im, Q_mat=None, lim=4.0, xl="ξ₁", yl="ξ₂"
         ax.plot([], [], color=ROSA_EJE, lw=2.3, label=f"v = Im(w₁) = ({v_col[0]:g}, {v_col[1]:g})")
         ax.plot([], [], color=VERDE, lw=2.3, label=f"u = Re(w₁) = ({u_col[0]:g}, {u_col[1]:g})")
 
-    # Parametrizar por ángulo de giro θ para garantizar espirales limpias sin importar la escala de a y b
     signo_b = 1.0 if b_im >= 0 else -1.0
     if abs(a_re) < 1e-7:
         thetas = np.linspace(0, 2 * np.pi * signo_b, 220)
@@ -270,7 +273,6 @@ def _retrato_2d_complejo(a_re, b_im, Q_mat=None, lim=4.0, xl="ξ₁", yl="ξ₂"
             pts_x = Q_np @ np.vstack([xi1, xi2])
             _trazar_curva_con_flechas(ax, pts_x[0], pts_x[1], color=AZUL, n_flechas=4, lw=2.0)
     else:
-        # 2.5 vueltas completas con tasa radial visualmente calibrada según el signo de a_re
         thetas = np.linspace(-2.5 * np.pi, 2.5 * np.pi, 400) * signo_b
         tasa_vis = 0.14 * (1.0 if a_re > 0 else -1.0)
         for s_rama in (1.0, -1.0):
@@ -293,7 +295,6 @@ def _retrato_3d_real(P_mat, lams_info, titulo="Retrato de Fase en ℝ³"):
     fig = plt.figure(figsize=(6.8, 5.5), dpi=105, facecolor=FONDO)
     ax = fig.add_subplot(111, projection="3d")
     M_np = np.array(P_mat, dtype=float)
-    # Normalizar columnas visualmente para que ningún vector propio gigante aplaste los demás
     cols_norm = [M_np[:, i] / (np.linalg.norm(M_np[:, i]) or 1.0) * 2.5 for i in range(3)]
     M_vis = np.column_stack(cols_norm)
     escala = 3.2
@@ -335,7 +336,7 @@ def _retrato_3d_real(P_mat, lams_info, titulo="Retrato de Fase en ℝ³"):
 
 def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
     """
-    Dibuja un resorte helicoidal 3D nítido (5 vueltas completas) con flechas de flujo y superficie guía:
+    Dibuja un resorte helicoidal 3D nítido (4.5 vueltas completas) con flechas de flujo y superficie guía:
     - Si Q_mat es None: dibuja el retrato de fases para z (ż = Λz) alrededor del eje vertical z₃.
     - Si Q_mat se pasa: dibuja el espacio original x = Qz alrededor del eje propio inclinado ⟨w₃⟩.
     """
@@ -347,7 +348,6 @@ def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
         xl, yl, zl = "z₁", "z₂", "z₃"
     else:
         Q_np = np.array(Q_mat, dtype=float)
-        # Normalizar visualmente las columnas de Q para que la elipse y el eje w3 tengan proporción armónica
         c0 = Q_np[:, 0] / (np.linalg.norm(Q_np[:, 0]) or 1.0) * 1.6
         c1 = Q_np[:, 1] / (np.linalg.norm(Q_np[:, 1]) or 1.0) * 1.6
         c2 = Q_np[:, 2] / (np.linalg.norm(Q_np[:, 2]) or 1.0) * 2.2
@@ -364,7 +364,6 @@ def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
     ax.view_init(elev=23, azim=-50)
     ax.set_title(titulo, fontsize=10.2, fontweight="bold", color=OSCURO)
 
-    # 1. Dibujar el plano invariante (z3 = 0 ó plano generado por u1, v1) como disco translúcido
     r_disco = np.linspace(0, 2.2, 12)
     th_disco = np.linspace(0, 2 * np.pi, 40)
     RD, TD = np.meshgrid(r_disco, th_disco)
@@ -374,7 +373,6 @@ def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
     pts_disco = np.einsum("ij,jkl->ikl", Q_vis, np.array([Z1_d, Z2_d, Z3_d]))
     ax.plot_surface(pts_disco[0], pts_disco[1], pts_disco[2], color=CIAN_EJE, alpha=0.12, linewidth=0)
 
-    # 2. Dibujar eje invariante z3 ó ⟨w3⟩ (con flechas según el signo de l3) y vectores u1, v1
     eje_w3 = Q_vis[:, 2] * 1.35
     ax.plot(
         [-eje_w3[0], eje_w3[0]],
@@ -389,13 +387,11 @@ def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
         ax.quiver(0, 0, 0, u1_c[0], u1_c[1], u1_c[2], color=VERDE, lw=2.3, arrow_length_ratio=0.18, label="u₁ = Re(w₁)")
         ax.quiver(0, 0, 0, v1_c[0], v1_c[1], v1_c[2], color=NARANJA, lw=2.3, arrow_length_ratio=0.18, label="v₁ = Im(w₁)")
 
-    # 3. Parametrizar el resorte con 4.5 vueltas completas bien definidas
     n_vueltas = 4.5
     s_param = np.linspace(0.0, 1.0, 550)
     signo_giro = 1.0 if b_im >= 0 else -1.0
     theta = signo_giro * (2.0 * np.pi * n_vueltas) * s_param
 
-    # Radio r(s) según el signo de a_re (expande si a>0, contrae si a<0, constante si a=0)
     if a_re > 1e-7:
         r_s = 0.35 * np.exp(1.55 * s_param)
     elif a_re < -1e-7:
@@ -403,7 +399,6 @@ def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
     else:
         r_s = np.full_like(s_param, 1.45)
 
-    # Altura axial z3(s) según el signo de l3 (se aleja del plano si l3>0, se acerca al plano si l3<0)
     if l3 > 1e-7:
         z3_base = 0.18 * np.exp(2.55 * s_param)
     elif l3 < -1e-7:
@@ -414,7 +409,6 @@ def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
     z1_s = r_s * np.cos(theta)
     z2_s = r_s * np.sin(theta)
 
-    # Dibujar el resorte superior (z3 > 0), el resorte inferior (z3 < 0) y la espiral en el plano (z3 = 0)
     for signo_z, col_res, lbl_res in [
         (1.0, AZUL, "Resorte superior (z₃ > 0)"),
         (-1.0, MORADO, "Resorte inferior (z₃ < 0)"),
@@ -426,7 +420,6 @@ def _retrato_3d_resorte_complejo(a_re, b_im, l3, Q_mat=None, titulo=""):
         ls_c = "-" if signo_z != 0 else "--"
         ax.plot(pts_3d[0], pts_3d[1], pts_3d[2], color=col_res, lw=lw_c, ls=ls_c, label=lbl_res)
 
-        # Colocar 4 flechas 3D sobre las vueltas del resorte indicando el sentido del flujo
         if signo_z != 0:
             for idx_f in (110, 240, 370, 490):
                 p0 = pts_3d[:, idx_f]
@@ -456,9 +449,9 @@ encabezado_pagina(
 )
 
 tab_sistemas, tab_edo1, tab_edo2 = st.tabs([
-    "🧭 1. Sistemas Lineales ẋ = Ax (ℝ² y ℝ³)",
-    "📈 2. EDOs de Primer Orden y Campo de Direcciones",
-    "🌊 3. EDOs de 2.º Orden y Transformada de Laplace",
+    "🧭 1. Sistemas ẋ = Ax (ℝ² y ℝ³)",
+    "📈 2. EDOs 1.º Orden",
+    "🌊 3. EDOs 2.º Orden y Laplace",
 ])
 
 # ==============================================================================
@@ -503,7 +496,7 @@ with tab_sistemas:
             plantilla = valores_def_2x2 if dim_sys == 2 else valores_def_3x3
 
             with st.form(f"form_matriz_edo_{dim_sys}"):
-                st.caption("Complete las entradas de la matriz $A$ y pulse el botón para ejecutar el análisis:")
+                st.caption("Complete las entradas de la matriz A y pulse el botón para ejecutar el análisis:")
                 matriz_input_str = []
                 for i in range(dim_sys):
                     cols_m = st.columns(dim_sys)
@@ -538,7 +531,6 @@ with tab_sistemas:
                     st.session_state["edo_matriz_activa"] = sp.Matrix(mat_parsed)
                     st.session_state["edo_dim_activa"] = dim_sys
 
-    # Si aún no se ha pulsado el botón o cambió la dimensión, inicializar con la matriz por defecto
     if "edo_matriz_activa" not in st.session_state or st.session_state.get("edo_dim_activa") != dim_sys:
         st.session_state["edo_matriz_activa"] = (
             sp.Matrix([[-2, -2], [6, 5]]) if dim_sys == 2
@@ -558,19 +550,19 @@ with tab_sistemas:
 
         with st.container(border=True):
             header_tarjeta("1. Sistema Diferencial, Puntos Singulares y Valores Propios")
-            c_p1, c_p2 = st.columns(2)
+            c_p1, c_p2 = st.columns(2, gap="large")
             with c_p1:
                 vars_x = [sp.Symbol(f"x_{i+1}") for i in range(dim_sys)]
                 dot_x = [sp.Symbol(f"\\dot{{x}}_{i+1}") for i in range(dim_sys)]
-                st.markdown("**Sistema $\\dot{x} = Ax$:**")
+                st.markdown("**Sistema ẋ = Ax:**")
                 st.latex(sp.latex(sp.Matrix(dot_x)) + " = " + sp.latex(A_sp) + sp.latex(sp.Matrix(vars_x)))
                 det_A = sp.simplify(A_sp.det())
                 if det_A != 0:
-                    st.success("Punto singular (equilibrio) único en el origen: $\\mathbf{x} = \\mathbf{0}$ ($\\det(A) = " + sp.latex(det_A) + " \\neq 0$).")
+                    st.success("Punto singular (equilibrio) único en el origen: x = 0 (det(A) = " + str(det_A) + " ≠ 0).")
                 else:
-                    st.warning("La matriz tiene $\\det(A) = 0$: existe todo un subespacio de puntos de equilibrio $\\ker(A)$ (equilibrios no aislados).")
+                    st.warning("La matriz tiene det(A) = 0: existe todo un subespacio de puntos de equilibrio ker(A) (equilibrios no aislados).")
             with c_p2:
-                st.markdown("**Polinomio Característico $P_A(\\lambda)$ y Valores Propios:**")
+                st.markdown("**Polinomio Característico P_A(λ) y Valores Propios:**")
                 st.latex("P_A(\\lambda) = " + sp.latex(char_poly.as_expr()) + " = " + sp.latex(sp.factor(char_poly.as_expr())))
                 raices_ltx = [
                     r"\lambda = " + sp.latex(sp.simplify(val)) + r" \;(\text{mult. }" + str(mult_a) + ")"
@@ -580,19 +572,17 @@ with tab_sistemas:
 
             if dim_sys == 2:
                 with st.expander("🗺️ Ver Diagrama de Clasificación Traza–Determinante (tr A vs. det A)", expanded=False):
-                    tr_num = float(sp.N(A_sp.trace()))
+                    tr_sp = sp.simplify(A_sp.trace())
+                    tr_num = float(sp.N(tr_sp))
                     det_num = float(sp.N(det_A))
                     disc_td = tr_num ** 2 - 4.0 * det_num
-                    ctd1, ctd2 = st.columns([1, 1.35])
-                    with ctd1:
-                        st.markdown(
-                            f"- **Traza:** $\\tau = \\operatorname{{tr}}(A) = {sp.latex(sp.simplify(A_sp.trace()))}$\n"
-                            f"- **Determinante:** $\\det(A) = {sp.latex(det_A)}$\n"
-                            f"- **Discriminante:** $\\Delta = \\tau^2 - 4\\det(A) = {disc_td:.4g}$"
-                        )
-                        st.latex(r"\lambda_{1,2} = \frac{\operatorname{tr}(A) \pm \sqrt{\operatorname{tr}(A)^2 - 4\det(A)}}{2}")
-                    with ctd2:
-                        mostrar_figura_segura(_grafica_traza_determinante(tr_num, det_num))
+                    mostrar_kpis([
+                        {"label": "Traza τ = tr(A)", "value": str(tr_sp)},
+                        {"label": "Determinante det(A)", "value": str(det_A)},
+                        {"label": "Discriminante Δ = τ² − 4·det(A)", "value": f"{disc_td:.4g}"},
+                    ], max_por_fila=3)
+                    st.latex(r"\lambda_{1,2} = \frac{\operatorname{tr}(A) \pm \sqrt{\operatorname{tr}(A)^2 - 4\det(A)}}{2}")
+                    mostrar_figura_segura(_grafica_traza_determinante(tr_num, det_num))
 
         # ======================================================================
         # RAMA A: VALORES PROPIOS REALES (DIAGONALIZACIÓN)
@@ -615,23 +605,23 @@ with tab_sistemas:
             with st.container(border=True):
                 header_tarjeta("2. Resolución por Cambio de Coordenadas Canónicas y Retratos de Fase")
                 t_r_paso2, t_r_paso3, t_r_paso4, t_r_graf = st.tabs([
-                    "📐 1. Vectores Propios y Cambio P",
-                    "🔄 2. Sistema Canónico ẏ = Λy y Norma ‖φ(t)‖²",
-                    "🔭 3. Comportamiento Asintótico y Curvas Implícitas",
-                    "🎨 4. Retratos de Fase (Canónico y Original)",
+                    "📐 1. Vectores y Matriz P",
+                    "🔄 2. Canónico ẏ = Λy y Norma",
+                    "🔭 3. Asíntotas y Curvas",
+                    "🎨 4. Retratos de Fase",
                 ])
 
                 with t_r_paso2:
                     cols_vp = st.columns(dim_sys)
                     for idx, (lam_i, v_i) in enumerate(pares_vp):
                         with cols_vp[idx]:
-                            st.markdown(f"**Valor propio $\\lambda_{{{idx+1}}} = {sp.latex(lam_i)}$:**")
+                            st.markdown("**Valor propio λ_" + str(idx + 1) + " = " + str(lam_i) + ":**")
                             M_ker = A_sp - lam_i * sp.eye(dim_sys)
                             st.latex("(A - (" + sp.latex(lam_i) + ")I) = " + sp.latex(M_ker))
                             st.latex("v_{" + str(idx + 1) + "} = " + sp.latex(v_i))
 
                     st.divider()
-                    st.markdown("**Matriz de cambio de coordenadas ($x = Py \\iff y = P^{-1}x$):**")
+                    st.markdown("**Matriz de cambio de coordenadas (x = Py ⇔ y = P⁻¹x):**")
                     st.latex(
                         "P = " + sp.latex(P_mat)
                         + r", \qquad P^{-1} = " + sp.latex(P_inv)
@@ -643,10 +633,10 @@ with tab_sistemas:
                     phi_y = sp.Matrix([cs_sym[i] * sp.exp(lams_r[i] * t_sym) for i in range(dim_sys)])
                     phi_x = sp.simplify(P_mat * phi_y)
 
-                    st.markdown("**1. Sistema desacoplado en coordenadas canónicas $\\dot{y} = \\Lambda y$ y su solución $\\varphi_\\Lambda(t)$:**")
+                    st.markdown("**1. Sistema desacoplado en coordenadas canónicas ẏ = Λy y su solución φ_Λ(t):**")
                     st.latex(r"\dot{y} = " + sp.latex(Lambda_mat) + r"y \implies \varphi_{\Lambda}(t) = " + sp.latex(phi_y))
 
-                    st.markdown("**2. Análisis de la norma al cuadrado $\\|\\varphi_\\Lambda(t)\\|^2$:**")
+                    st.markdown("**2. Análisis de la norma al cuadrado ‖φ_Λ(t)‖²:**")
                     norma_sq = sum((cs_sym[i] ** 2) * sp.exp(2 * lams_r[i] * t_sym) for i in range(dim_sys))
                     st.latex(r"\|\varphi_{\Lambda}(t)\|^{2} = " + sp.latex(norma_sq))
 
@@ -655,86 +645,86 @@ with tab_sistemas:
                     no_ceros = [l for l in l_flts if abs(l) >= 1e-11]
                     if tiene_cero:
                         if not no_ceros:
-                            desc_deg = "Todos los puntos del espacio son puntos de equilibrio estacionarios ($\\varphi(t) \\equiv \\varphi(0)$)."
+                            desc_deg = "Todos los puntos del espacio son puntos de equilibrio estacionarios (φ(t) ≡ φ(0))."
                         elif all(l < 0 for l in no_ceros):
-                            desc_deg = "Las trayectorias convergen en línea recta hacia puntos de equilibrio sobre $\\ker(A)$ cuando $t\\to +\\infty$ (**atractivo no aislado**)."
+                            desc_deg = "Las trayectorias convergen en línea recta hacia puntos de equilibrio sobre ker(A) cuando t → +∞ (**atractivo no aislado**)."
                         elif all(l > 0 for l in no_ceros):
-                            desc_deg = "Las trayectorias parten de puntos de equilibrio en $\\ker(A)$ ($t\\to -\\infty$) y se alejan paralelamente sin cota (**repulsor no aislado**)."
+                            desc_deg = "Las trayectorias parten de puntos de equilibrio en ker(A) (t → −∞) y se alejan paralelamente sin cota (**repulsor no aislado**)."
                         else:
-                            desc_deg = "Coexisten direcciones estables, inestables y un subespacio central estacionario $\\ker(A)$."
-                        st.info(
-                            "⚖️ **Sistema Degenerado / No Hiperbólico ($0 \\in \\sigma(A)$):** " + desc_deg
-                        )
+                            desc_deg = "Coexisten direcciones estables, inestables y un subespacio central estacionario ker(A)."
+                        st.info("⚖️ **Sistema Degenerado / No Hiperbólico (0 ∈ σ(A)):** " + desc_deg)
                     elif all(l > 0 for l in l_flts):
                         st.info(
-                            "📈 **Nodo Repulsor (Fuente):** $\\lim_{t\\to +\\infty} \\|\\varphi(t)\\|^2 = \\infty$ y "
-                            "$\\lim_{t\\to -\\infty} \\|\\varphi(t)\\|^2 = 0$. **Las soluciones nacen en el origen ($t\\to -\\infty$) y se alejan sin cota ($t\\to +\\infty$).**"
+                            "📈 **Nodo Repulsor (Fuente):** ‖φ(t)‖² → ∞ cuando t → +∞ y ‖φ(t)‖² → 0 cuando t → −∞. "
+                            "**Las soluciones nacen en el origen (t → −∞) y se alejan sin cota (t → +∞).**"
                         )
                     elif all(l < 0 for l in l_flts):
                         st.info(
-                            "📉 **Nodo Atractor (Sumidero):** $\\lim_{t\\to +\\infty} \\|\\varphi(t)\\|^2 = 0$ y "
-                            "$\\lim_{t\\to -\\infty} \\|\\varphi(t)\\|^2 = \\infty$. **Las soluciones vienen desde el infinito ($t\\to -\\infty$) y tienden al origen ($t\\to +\\infty$).**"
+                            "📉 **Nodo Atractor (Sumidero):** ‖φ(t)‖² → 0 cuando t → +∞ y ‖φ(t)‖² → ∞ cuando t → −∞. "
+                            "**Las soluciones vienen desde el infinito (t → −∞) y tienden al origen (t → +∞).**"
                         )
                     else:
                         st.info(
-                            "🔀 **Punto Silla (Hiperbólico):** Tanto para $t\\to +\\infty$ como para $t\\to -\\infty$, "
-                            "$\\|\\varphi(t)\\|^2 \\to \\infty$ (salvo sobre las variedades invariantes estables/inestables)."
+                            "🔀 **Punto Silla (Hiperbólico):** Tanto para t → +∞ como para t → −∞, "
+                            "‖φ(t)‖² → ∞ (salvo sobre las variedades invariantes estables/inestables)."
                         )
 
-                    st.markdown("**3. Solución general en las coordenadas originales $\\varphi_A(t) = P\\varphi_\\Lambda(t)$:**")
+                    st.markdown("**3. Solución general en las coordenadas originales φ_A(t) = P·φ_Λ(t):**")
                     suma_vec_ltx = " + ".join(f"c_{{{i+1}}} e^{{{sp.latex(lams_r[i])}t}} " + sp.latex(vecs_r[i]) for i in range(dim_sys))
                     st.latex(r"\varphi_A(t) = P\varphi_{\Lambda}(t) = " + suma_vec_ltx + " = " + sp.latex(phi_x))
 
                 with t_r_paso4:
                     if dim_sys == 2:
                         l1, l2 = lams_r[0], lams_r[1]
-                        st.markdown("**1. Pendiente de los vectores tangentes en coordenadas canónicas ($m_y = \\dot{y}_2 / \\dot{y}_1$):**")
+                        st.markdown("**1. Pendiente de los vectores tangentes en coordenadas canónicas (m_y = ẏ₂ / ẏ₁):**")
                         cociente_y = sp.simplify((l2 * cs_sym[1] * sp.exp(l2 * t_sym)) / (l1 * cs_sym[0] * sp.exp(l1 * t_sym))) if l1 != 0 else sp.oo
                         st.latex(r"m_y(t) = \frac{\dot{y}_2(t)}{\dot{y}_1(t)} = " + sp.latex(cociente_y))
 
                         dif_l = _partes_complejas(l2 - l1)[0]
                         if dif_l > 0:
-                            dom_pos, dom_neg = "v_2", "v_1"
-                            eje_pos, eje_neg = "y_2 (vertical)", "y_1 (horizontal)"
+                            dom_pos, dom_neg = "⟨v₂⟩", "⟨v₁⟩"
+                            eje_pos, eje_neg = "y₂ (vertical)", "y₁ (horizontal)"
                         elif dif_l < 0:
-                            dom_pos, dom_neg = "v_1", "v_2"
-                            eje_pos, eje_neg = "y_1 (horizontal)", "y_2 (vertical)"
+                            dom_pos, dom_neg = "⟨v₁⟩", "⟨v₂⟩"
+                            eje_pos, eje_neg = "y₁ (horizontal)", "y₂ (vertical)"
                         else:
-                            dom_pos = dom_neg = "todo rayo"
+                            dom_pos = dom_neg = "todo rayo por el origen"
                             eje_pos = eje_neg = "rectas por el origen"
 
                         st.markdown(
-                            f"* **Cuando $t \\to +\\infty$:** domina el término asociado a $\\max(\\lambda_1, \\lambda_2)$. "
-                            f"En el plano canónico las trayectorias se alinean con el eje **${eje_pos}$**, y en el plano original tienden paralelamente al subespacio propio **$\\langle {dom_pos} \\rangle$**.\n"
-                            f"* **Cuando $t \\to -\\infty$:** domina el término asociado a $\\min(\\lambda_1, \\lambda_2)$. "
-                            f"En el plano canónico las trayectorias son tangentes al eje **${eje_neg}$**, y en el plano original son tangentes al subespacio propio **$\\langle {dom_neg} \\rangle$**."
+                            "* **Cuando t → +∞:** domina el término asociado a máx(λ₁, λ₂). "
+                            "En el plano canónico las trayectorias se alinean con el eje **" + eje_pos + "**, "
+                            "y en el plano original tienden paralelamente al subespacio propio **" + dom_pos + "**.\n"
+                            "* **Cuando t → −∞:** domina el término asociado a mín(λ₁, λ₂). "
+                            "En el plano canónico las trayectorias son tangentes al eje **" + eje_neg + "**, "
+                            "y en el plano original son tangentes al subespacio propio **" + dom_neg + "**."
                         )
 
                         if l1 != 0 and l2 != 0:
                             exp_ratio = sp.simplify(l2 / l1)
-                            st.markdown("**2. Ecuación cartesiana implícita de las curvas solución (eliminando $t$):**")
+                            st.markdown("**2. Ecuación cartesiana implícita de las curvas solución (eliminando t):**")
                             st.latex(
                                 r"y_1(t) = c_1 e^{" + sp.latex(l1) + r"t} \implies y_2 = K \cdot |y_1|^{" + sp.latex(exp_ratio) + r"}"
                             )
                         elif l1 == 0 and l2 == 0:
-                            st.markdown("**2. Curvas solución:** Cada punto $(y_1, y_2) = (c_1, c_2)$ permanece fijo.")
+                            st.markdown("**2. Curvas solución:** Cada punto (y₁, y₂) = (c₁, c₂) permanece fijo.")
                         elif l1 == 0:
-                            st.markdown("**2. Ecuación cartesiana de las semirrectas solución:** $y_1 = c_1 \\;(\\text{constante})$.")
+                            st.markdown("**2. Ecuación cartesiana de las semirrectas solución:** y₁ = c₁ (constante).")
                         else:
-                            st.markdown("**2. Ecuación cartesiana de las semirrectas solución:** $y_2 = c_2 \\;(\\text{constante})$.")
+                            st.markdown("**2. Ecuación cartesiana de las semirrectas solución:** y₂ = c₂ (constante).")
                     else:
-                        st.markdown("**Análisis por Planos Invariantes en $\\mathbb{R}^3$ (anulando una constante a la vez):**")
+                        st.markdown("**Análisis por Planos Invariantes en ℝ³ (anulando una constante a la vez):**")
                         planos_info = [
-                            ("c_3 = 0", "y_1 y_2", "⟨v₁, v₂⟩", 0, 1),
-                            ("c_2 = 0", "y_1 y_3", "⟨v₁, v₃⟩", 0, 2),
-                            ("c_1 = 0", "y_2 y_3", "⟨v₂, v₃⟩", 1, 2),
+                            ("c₃ = 0", "y₁y₂", "⟨v₁, v₂⟩", 0, 1),
+                            ("c₂ = 0", "y₁y₃", "⟨v₁, v₃⟩", 0, 2),
+                            ("c₁ = 0", "y₂y₃", "⟨v₂, v₃⟩", 1, 2),
                         ]
                         for cond_k, plano_y, gen_v, i_a, i_b in planos_info:
                             la_i, lb_i = lams_r[i_a], lams_r[i_b]
                             st.markdown(
-                                f"- **Si ${cond_k}$:** $\\varphi_\\Lambda(t)$ está contenida en el plano coordenado **${plano_y}$** "
-                                f"(y $\\varphi_A(t)$ está contenida en el plano invariante **${gen_v}$**), con valores propios "
-                                f"$\\lambda_{{{i_a+1}}} = {sp.latex(la_i)}$ y $\\lambda_{{{i_b+1}}} = {sp.latex(lb_i)}$."
+                                "- **Si " + cond_k + ":** φ_Λ(t) está contenida en el plano coordenado **" + plano_y + "** "
+                                "(y φ_A(t) está contenida en el plano invariante **" + gen_v + "**), con valores propios "
+                                "λ_" + str(i_a + 1) + " = " + str(la_i) + " y λ_" + str(i_b + 1) + " = " + str(lb_i) + "."
                             )
 
                 with t_r_graf:
@@ -761,7 +751,7 @@ with tab_sistemas:
                             )
                             mostrar_figura_segura(fig_ori)
                     else:
-                        st.markdown("##### 1. Retratos de Fase en los 3 Planos Coordenados Invariantes ($c_3=0$, $c_2=0$, $c_1=0$)")
+                        st.markdown("##### 1. Retratos de Fase en los 3 Planos Coordenados Invariantes (c₃ = 0, c₂ = 0, c₁ = 0)")
                         cp1, cp2, cp3 = st.columns(3)
                         with cp1:
                             f_p12 = _retrato_2d_real(
@@ -795,7 +785,7 @@ with tab_sistemas:
                             mostrar_figura_segura(f_p23)
 
                         st.divider()
-                        st.markdown("##### 2. Retrato de Fase en $\\mathbb{R}^3$ ($\\dot{x} = Ax$ con Ejes Propios $\\langle v_1 \\rangle, \\langle v_2 \\rangle, \\langle v_3 \\rangle$)")
+                        st.markdown("##### 2. Retrato de Fase en ℝ³ (ẋ = Ax con Ejes Propios ⟨v₁⟩, ⟨v₂⟩, ⟨v₃⟩)")
                         fig_3d_r = _retrato_3d_real(P_mat, lams_r, titulo="Espacio Original ℝ³ (x = Py)")
                         mostrar_figura_segura(fig_3d_r)
 
@@ -846,14 +836,14 @@ with tab_sistemas:
             with st.container(border=True):
                 header_tarjeta("2. Resolución por Complejificación, Ecuación Modelo y Retratos de Fase")
                 t_c1, t_c2, t_c3, t_c4 = st.tabs([
-                    "🔢 1. Complejificación (ẋ_c = A_c x_c) y Matriz P_c",
-                    "🪞 2. Condición de Realidad (x_c = x̄_c)",
-                    "🧭 3. Matriz Real Q y Ecuación Modelo (ż = Λz)",
-                    "🎨 4. Retratos de Fase (Plano Invariante, Espacio z y Espacio Original x)",
+                    "🔢 1. Complejificación P_c",
+                    "🪞 2. Realidad (x_c = x̄_c)",
+                    "🧭 3. Matriz Q y Modelo",
+                    "🎨 4. Retratos de Fase",
                 ])
 
                 with t_c1:
-                    st.markdown("**1. Vectores propios de la complejificación $\\dot{x}_c = A_c x_c$:**")
+                    st.markdown("**1. Vectores propios de la complejificación ẋ_c = A_c·x_c:**")
                     st.latex(
                         "w_1 = " + sp.latex(w1_vec) + " = " + sp.latex(u1_vec) + " + i" + sp.latex(v1_vec)
                         + r", \qquad w_2 = \overline{w_1} = " + sp.latex(w2_vec)
@@ -861,7 +851,7 @@ with tab_sistemas:
                     if dim_sys == 3:
                         st.latex(r"\text{Para } \lambda_3 = " + sp.latex(ev_real_3d[0]) + r": \quad w_3 = " + sp.latex(ev_real_3d[1]))
 
-                    st.markdown("**2. Cambio de coordenadas complejo $P_c$ ($x_c = P_c y_c$) y solución de $\\dot{y}_c = \\Lambda_c y_c$:**")
+                    st.markdown("**2. Cambio de coordenadas complejo P_c (x_c = P_c·y_c) y solución de ẏ_c = Λ_c·y_c:**")
                     Lambda_c_diag = sp.diag(lam_c, sp.conjugate(lam_c)) if dim_sys == 2 else sp.diag(lam_c, sp.conjugate(lam_c), ev_real_3d[0])
                     st.latex("P_c = " + sp.latex(Pc_mat) + r", \qquad \Lambda_c = P_c^{-1} A_c P_c = " + sp.latex(Lambda_c_diag))
                     if dim_sys == 2:
@@ -876,11 +866,11 @@ with tab_sistemas:
                         )
 
                 with t_c2:
-                    st.markdown("**Condición para obtener soluciones reales ($x_c(t) = \\overline{x_c(t)}$ $\\forall t \\in \\mathbb{R}$):**")
+                    st.markdown("**Condición para obtener soluciones reales (x_c(t) = x̄_c(t) para todo t ∈ ℝ):**")
                     st.markdown(
-                        "Dado que $w_2 = \\overline{w_1}$ y $\\lambda_2 = \\overline{\\lambda_1}$, la solución $x_c(t)$ pertenece a $\\mathbb{R}^n$ "
-                        "si y solo si **$c_2 = \\overline{c_1}$** (y $c_3 \\in \\mathbb{R}$ en $\\mathbb{R}^3$). "
-                        "Aplicando $z + \\overline{z} = 2\\operatorname{Re}(z)$ y la fórmula de Euler $e^{(a+bi)t} = e^{at}(\\cos bt + i\\sin bt)$:"
+                        "Dado que w₂ = w̄₁ y λ₂ = λ̄₁, la solución x_c(t) pertenece a ℝⁿ "
+                        "si y solo si **c₂ = c̄₁** (y c₃ ∈ ℝ en ℝ³). "
+                        "Aplicando z + z̄ = 2·Re(z) y la fórmula de Euler e^((a+bi)t) = e^(at)(cos(bt) + i·sen(bt)):"
                     )
                     st.latex(
                         r"x(t) = 2\operatorname{Re}\left(c_1 e^{(" + sp.latex(a_re) + " + " + sp.latex(b_im) + r"i)t} (u_1 + i v_1)\right)"
@@ -892,7 +882,7 @@ with tab_sistemas:
                     )
 
                 with t_c3:
-                    st.markdown("**Matriz real de cambio de coordenadas $Q$ hacia la Ecuación Diferencial Modelo ($x = Qz \\iff z = Q^{-1}x$):**")
+                    st.markdown("**Matriz real de cambio de coordenadas Q hacia la Ecuación Diferencial Modelo (x = Qz ⇔ z = Q⁻¹x):**")
                     st.latex(
                         "Q = " + sp.latex(Q_real) + r", \qquad Q^{-1} = " + sp.latex(Q_inv)
                         + r", \qquad \Lambda = Q^{-1}AQ = " + sp.latex(Lambda_modelo)
@@ -908,9 +898,9 @@ with tab_sistemas:
                         st.latex(r"\xi(t) = " + mat_rot_ltx + r"\begin{pmatrix} k_1 \\ k_2 \end{pmatrix}, \qquad x(t) = Q\,\xi(t)")
                         giro_ori = "antihorario (se mantiene el sentido porque det(Q) > 0)" if float(sp.N(det_Q)) > 0 else "horario (se invierte el sentido porque det(Q) < 0)"
                         st.info(
-                            f"**Sentido de giro y curvas guía:** $\\det(Q) = {sp.latex(det_Q)}$. "
-                            f"En el plano modelo $\\xi$ las trayectorias giran en sentido antihorario ($b > 0$); al aplicar $Q$, en el plano original $x$ el giro es **{giro_ori}**. "
-                            "Las circunferencias guía $\\xi_1^2 + \\xi_2^2 = r^2$ se transforman en las elipses inclinadas $\\|Q^{-1}x\\|^2 = r^2$."
+                            "**Sentido de giro y curvas guía:** det(Q) = " + str(det_Q) + ". "
+                            "En el plano modelo ξ las trayectorias giran en sentido antihorario (b > 0); al aplicar Q, en el plano original x el giro es **" + giro_ori + "**. "
+                            "Las circunferencias guía ξ₁² + ξ₂² = r² se transforman en las elipses inclinadas ‖Q⁻¹x‖² = r²."
                         )
                     else:
                         mat_rot_3d = (
@@ -986,12 +976,12 @@ with tab_sistemas:
         else:
             with st.container(border=True):
                 header_tarjeta("2. Sistema No Diagonalizable (Forma Canónica de Jordan)")
-                st.warning("La multiplicidad geométrica es menor que la algebraica; las soluciones contienen términos seculares $t e^{\\lambda t}$.")
+                st.warning("La multiplicidad geométrica es menor que la algebraica; las soluciones contienen términos seculares t·e^(λt).")
                 P_jord, J_mat = calcular_con_limite(A_sp.jordan_form, timeout=8)
                 st.latex("P = " + sp.latex(P_jord) + r", \qquad J = P^{-1}AP = " + sp.latex(J_mat))
                 P_jord_inv = calcular_con_limite(P_jord.inv, timeout=8)
                 exp_At = calcular_con_limite(lambda: sp.simplify(P_jord * sp.exp(J_mat * t_sym) * P_jord_inv), timeout=10)
-                st.markdown("**Matriz Exponencial Fundamental $e^{At}$:**")
+                st.markdown("**Matriz Exponencial Fundamental e^(At):**")
                 imprimir_matriz_simbolica(exp_At)
     except TimeoutError:
         st.error("⏱️ El cálculo espectral o exponencial de la matriz excedió el tiempo límite de seguridad.")
@@ -1000,27 +990,29 @@ with tab_sistemas:
 
 
 # ==============================================================================
-# PESTAÑA 2: EDOS DE PRIMER ORDEN CON TECLADO MATEMÁTICO
+# PESTAÑA 2: EDOS DE PRIMER ORDEN (TECLADO A ANCHO COMPLETO SIN APLASTARSE)
 # ==============================================================================
 with tab_edo1:
-    c_e1, c_e2 = st.columns([1.05, 1.25], gap="large")
-    with c_e1:
-        with st.container(border=True):
-            header_tarjeta("Resolución Analítica de EDO de 1.º Orden y' = f(x, y)")
-            st.caption("Escribe el lado derecho $f(x, y)$ con el teclado matemático y pulsa **↵**.")
-            latex_edo1 = teclado_matematico(
-                "kb_edo1_rhs",
-                layout="edo",
-                valor_inicial="x-y",
-                placeholder="Escribe f(x, y) y pulsa ↵",
-                acoplado=False,
-            )
+    with st.container(border=True):
+        header_tarjeta("Entrada de la EDO de 1.º Orden: y' = f(x, y)")
+        st.caption("Escribe el lado derecho f(x, y) con el teclado matemático y pulsa **↵**.")
+        latex_edo1 = teclado_matematico(
+            "kb_edo1_rhs",
+            layout="edo",
+            valor_inicial="x-y",
+            placeholder="Escribe f(x, y) y pulsa ↵",
+            acoplado=False,
+        )
 
+        cp_chk, cp_x0, cp_y0 = st.columns([1.4, 1, 1], gap="medium")
+        with cp_chk:
             usar_pvi = st.checkbox("Resolver Problema de Valor Inicial (PVI): y(x₀) = y₀", value=True, key="edo1_pvi_chk")
-            if usar_pvi:
-                cp1, cp2 = st.columns(2)
-                x0_e1 = cp1.number_input("x₀:", value=0.0, step=0.5, key="edo1_x0")
-                y0_e1 = cp2.number_input("y₀:", value=2.0, step=0.5, key="edo1_y0")
+        x0_e1, y0_e1 = 0.0, 2.0
+        if usar_pvi:
+            with cp_x0:
+                x0_e1 = float(st.number_input("x₀:", value=0.0, step=0.5, key="edo1_x0"))
+            with cp_y0:
+                y0_e1 = float(st.number_input("y₀:", value=2.0, step=0.5, key="edo1_y0"))
 
     f_rhs = None
     if latex_edo1:
@@ -1042,10 +1034,13 @@ with tab_edo1:
         f_sub = f_rhs.subs({s: (x_s if s.name == "x" else y_s if s.name == "y" else s) for s in f_rhs.free_symbols})
         eq_diff1 = sp.Eq(sp.diff(y_fn, x_s), f_sub.subs(y_s, y_fn))
 
+        c_e1, c_e2 = st.columns([1.05, 1.25], gap="large")
+        sol_pvi_expr = None
         with c_e1:
             with st.container(border=True):
                 subheader_tarjeta("Clasificación y Solución Simbólica")
-                st.markdown("**Entiendo:** $y'(x) = " + sp.latex(f_sub) + "$ (" + leer_en_espanol(f_sub) + ")")
+                st.latex("y'(x) = " + sp.latex(f_sub))
+                st.caption("Entiendo: " + leer_en_espanol(f_sub))
                 try:
                     tipos_edo = sp.classify_ode(eq_diff1, y_fn)
                     if tipos_edo:
@@ -1058,7 +1053,6 @@ with tab_edo1:
                     else:
                         st.latex(sp.latex(sol_gen))
 
-                    sol_pvi_expr = None
                     if usar_pvi:
                         sol_pvi = calcular_con_limite(
                             sp.dsolve,
@@ -1066,7 +1060,7 @@ with tab_edo1:
                             kwargs={"ics": {y_fn.subs(x_s, sp.nsimplify(x0_e1)): sp.nsimplify(y0_e1)}},
                             timeout=8,
                         )
-                        st.markdown(f"**Solución Particular para $y({x0_e1:g}) = {y0_e1:g}$:**")
+                        st.markdown(f"**Solución Particular para y({x0_e1:g}) = {y0_e1:g}:**")
                         if isinstance(sol_pvi, (list, tuple)):
                             for sp_i in sol_pvi:
                                 st.latex(sp.latex(sp_i))
@@ -1118,26 +1112,29 @@ with tab_edo1:
 
 
 # ==============================================================================
-# PESTAÑA 3: EDOS LINEALES DE 2.º ORDEN Y LAPLACE CON TECLADO MATEMÁTICO
+# PESTAÑA 3: EDOS DE 2.º ORDEN Y LAPLACE (SUB-PESTAÑAS A ANCHO COMPLETO)
 # ==============================================================================
 with tab_edo2:
-    c_l1, c_l2 = st.columns(2, gap="large")
+    sub_o2, sub_lap = st.tabs([
+        "🌊 1. EDO Lineal de 2.º Orden",
+        "🔄 2. Transformada de Laplace",
+    ])
 
-    with c_l1:
+    with sub_o2:
         with st.container(border=True):
-            header_tarjeta("1. EDO Lineal de 2.º Orden: a·y'' + b·y' + c·y = g(t)")
-            k1, k2, k3 = st.columns(3)
+            header_tarjeta("EDO Lineal de 2.º Orden: a·y'' + b·y' + c·y = g(t)")
+            k1, k2, k3 = st.columns(3, gap="medium")
             a_o2 = k1.number_input("Coeficiente a (≠ 0):", value=1.0, step=0.5, key="o2_a")
             b_o2 = k2.number_input("Coeficiente b:", value=2.0, step=0.5, key="o2_b")
             c_o2 = k3.number_input("Coeficiente c:", value=5.0, step=0.5, key="o2_c")
 
-            st.caption("Escribe el término no homogéneo $g(t)$ (en variable $t$ o $x$) con el teclado matemático y pulsa **↵**:")
+            st.caption("Escribe el término no homogéneo g(t) (en variable t o x) con el teclado matemático y pulsa **↵**:")
             lat_g_o2 = teclado_matematico(
                 "kb_edo2_g",
                 layout="edo",
                 valor_inicial="0",
                 placeholder="Escribe g(t) y pulsa ↵",
-                acoplado=True,
+                acoplado=False,
             )
 
             if abs(a_o2) < 1e-12:
@@ -1176,11 +1173,16 @@ with tab_edo2:
                                 else "Críticamente amortiguado (Raíz real negativa repetida)" if abs(disc_o2) <= 1e-9
                                 else "Sobreamortiguado estable (Dos raíces reales negativas distintas)"
                             )
+
+                        st.divider()
+                        mostrar_kpis([
+                            {"label": "Discriminante Δ = b² − 4ac", "value": f"{disc_o2:.4g}"},
+                            {"label": "Régimen Dinámico", "value": reg_osc.split("(")[0].strip(), "sub": reg_osc},
+                        ], max_por_fila=2)
                         st.markdown("**Ecuación planteada:**")
                         st.latex(sp.latex(eq_o2))
-                        st.info(f"**Discriminante $\\Delta = b^2 - 4ac = {disc_o2:.3f}$:** {reg_osc}")
                         sol_o2 = calcular_con_limite(sp.dsolve, args=(eq_o2, y_f), timeout=8)
-                        st.markdown("**Solución General $y(t)$:**")
+                        st.markdown("**Solución General y(t):**")
                         st.latex(sp.latex(sol_o2))
                 except (ErrorLatex, ErrorNoSoportado) as e:
                     st.error("Error en g(t): " + str(e))
@@ -1189,9 +1191,9 @@ with tab_edo2:
                 except Exception as e:
                     st.error("No se pudo obtener solución cerrada para g(t): " + str(e))
 
-    with c_l2:
+    with sub_lap:
         with st.container(border=True):
-            header_tarjeta("2. Transformada de Laplace Directa ℒ{f(t)} e Inversa ℒ⁻¹{F(s)}")
+            header_tarjeta("Transformada de Laplace Directa ℒ{f(t)} e Inversa ℒ⁻¹{F(s)}")
             modo_lap = st.radio(
                 "Operación:",
                 ["Transformada Directa ℒ{f(t)}(s)", "Transformada Inversa ℒ⁻¹{F(s)}(t)"],
@@ -1202,13 +1204,13 @@ with tab_edo2:
             s_s = sp.Symbol("s")
 
             if modo_lap.startswith("Transformada Directa"):
-                st.caption("Escribe $f(t)$ en variable $t$ (o $x$) con el teclado matemático y pulsa **↵**:")
+                st.caption("Escribe f(t) en variable t (o x) con el teclado matemático y pulsa **↵**:")
                 lat_f_lap = teclado_matematico(
                     "kb_lap_dir",
                     layout="edo",
                     valor_inicial=r"\exponentialE^{-2t}\cos\left(3t\right)",
                     placeholder="Escribe f(t) y pulsa ↵",
-                    acoplado=True,
+                    acoplado=False,
                 )
                 if lat_f_lap:
                     try:
@@ -1228,7 +1230,7 @@ with tab_edo2:
                     except Exception as e:
                         st.error("No se pudo calcular ℒ{f(t)}: " + str(e))
             else:
-                st.caption("Escribe $F(s)$ en variable $s$ con el teclado matemático y pulsa **↵**:")
+                st.caption("Escribe F(s) en variable s con el teclado matemático y pulsa **↵**:")
                 lat_F_lap = teclado_matematico(
                     "kb_lap_inv",
                     layout="edo",
