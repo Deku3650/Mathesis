@@ -8,7 +8,13 @@ from matplotlib.ticker import AutoMinorLocator
 
 st.set_page_config(page_title="Transformaciones Lineales - MATHESIS", page_icon="🔄", layout="wide")
 
-from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
+from estilos import (  # noqa: E402
+    cargar_estilos_globales,
+    encabezado_pagina,
+    header_tarjeta,
+    mostrar_kpis,
+    subheader_tarjeta,
+)
 from utils import (  # noqa: E402
     calcular_con_limite,
     crear_transformacion_ui,
@@ -92,10 +98,10 @@ gestionar_inventario_sidebar(
 # PESTAÑAS PRINCIPALES
 # ==============================================================================
 tab_crear, tab_nucleo, tab_bases, tab_geom = st.tabs([
-    "🛠️ 1. Definir Transformación",
-    "🔬 2. Núcleo, Imagen y Clasificación",
-    "🔄 3. Cambio de Base y Espacio Dual",
-    "🎨 4. Geometría 2D y Cayley-Hamilton",
+    "🛠️ 1. Definir T.L.",
+    "🔬 2. Núcleo e Imagen",
+    "🔄 3. Cambio de Base y Dual",
+    "🎨 4. Geometría y Cayley-Hamilton",
 ])
 
 with tab_crear:
@@ -105,7 +111,7 @@ with tab_crear:
 
 with tab_nucleo:
     if not st.session_state.mis_transformaciones:
-        st.info("👈 Defina primero una Transformación Lineal en la pestaña '1. Definir Transformación'.")
+        st.info("👈 Defina primero una Transformación Lineal en la pestaña '1. Definir T.L.'.")
     else:
         with st.container(border=True):
             header_tarjeta("Análisis de Subespacios: Núcleo (Kernel) e Imagen (Recorrido)")
@@ -128,35 +134,36 @@ with tab_nucleo:
                         es_sobreyectiva = rango == dim_w
                         es_isomorfismo = es_inyectiva and es_sobreyectiva and (dim_v == dim_w)
 
-                        m1, m2, m3, m4 = st.columns(4)
-                        m1.metric("Nulidad ν(T) = dim(Ker T)", str(nulidad))
-                        m2.metric("Rango ρ(T) = dim(Im T)", str(rango))
-                        m3.metric("¿Inyectiva (Monomorfismo)?", "✅ Sí" if es_inyectiva else "❌ No")
-                        m4.metric("¿Sobreyectiva (Epimorfismo)?", "✅ Sí" if es_sobreyectiva else "❌ No")
+                        mostrar_kpis([
+                            {"label": "Nulidad ν(T)", "value": str(nulidad), "sub": "dim(Ker T)"},
+                            {"label": "Rango ρ(T)", "value": str(rango), "sub": "dim(Im T)"},
+                            {"label": "Inyectiva", "value": "✅ Sí" if es_inyectiva else "❌ No", "sub": "Monomorfismo (ν = 0)"},
+                            {"label": "Sobreyectiva", "value": "✅ Sí" if es_sobreyectiva else "❌ No", "sub": f"Epimorfismo (ρ = {dim_w})"},
+                        ], max_por_fila=4)
 
                         st.info(
                             f"**Teorema de las Dimensiones (Rango-Nulidad):** "
-                            f"$\\dim(\\ker T) + \\dim(\\operatorname{{Im}} T) = {nulidad} + {rango} = {dim_v} = \\dim(V)$."
+                            f"dim(ker T) + dim(Im T) = {nulidad} + {rango} = {dim_v} = dim(V)."
                         )
 
                         if es_isomorfismo:
-                            st.success("🏆 **Isomorfismo Lineal:** La transformación es biyectiva ($V \\cong W$) y admite transformación inversa $T^{-1}$.")
+                            st.success("🏆 **Isomorfismo Lineal:** La transformación es biyectiva (V ≅ W) y admite transformación inversa T⁻¹.")
 
-                        c_k, c_i = st.columns(2)
+                        c_k, c_i = st.columns(2, gap="large")
                         with c_k:
                             subheader_tarjeta("Base del Núcleo Ker(T)")
                             if base_ker:
                                 mat_ker = sp.Matrix.hstack(*base_ker)
                                 imprimir_matriz_simbolica(mat_ker)
                             else:
-                                st.write("Núcleo trivial: $\\ker(T) = \\{\\mathbf{0}_V\\}$.")
+                                st.write("Núcleo trivial: ker(T) = {0_V}.")
                         with c_i:
                             subheader_tarjeta("Base de la Imagen Im(T)")
                             if base_im:
                                 mat_im = sp.Matrix.hstack(*base_im)
                                 imprimir_matriz_simbolica(mat_im)
                             else:
-                                st.write("Imagen trivial: $\\operatorname{Im}(T) = \\{\\mathbf{0}_W\\}$.")
+                                st.write("Imagen trivial: Im(T) = {0_W}.")
                 except TimeoutError as e:
                     st.error(str(e))
                 except Exception as e:
@@ -184,7 +191,7 @@ with tab_nucleo:
 
 with tab_bases:
     if not st.session_state.mis_transformaciones:
-        st.info("👈 Defina primero una Transformación Lineal en la pestaña '1. Definir Transformación'.")
+        st.info("👈 Defina primero una Transformación Lineal en la pestaña '1. Definir T.L.'.")
     else:
         with st.container(border=True):
             header_tarjeta("Cambio de Base y Transformación Transpuesta (Espacio Dual)")
@@ -195,10 +202,10 @@ with tab_bases:
             dim_w = tl_b["dim_W"]
 
             st.markdown(
-                "Ingrese las nuevas bases $\\beta'$ (de $V$, con " + str(dim_v) + " vectores) y "
-                "$\\gamma'$ (de $W$, con " + str(dim_w) + " vectores) usando corchetes `[v1, v2], ...`:"
+                "Ingrese las nuevas bases β′ (de V, con " + str(dim_v) + " vectores) y "
+                "γ′ (de W, con " + str(dim_w) + " vectores) usando corchetes `[v1, v2], ...`:"
             )
-            cb1, cb2 = st.columns(2)
+            cb1, cb2 = st.columns(2, gap="large")
             def_b_v = ", ".join(["[" + ", ".join("1" if i == j else "0" for j in range(dim_v)) + "]" for i in range(dim_v)])
             def_b_w = ", ".join(["[" + ", ".join("1" if i == j else "0" for j in range(dim_w)) + "]" for i in range(dim_w)])
             with cb1:
@@ -212,22 +219,19 @@ with tab_bases:
                     Q_cod = parsear_base_matricial(str_b_cod, dim_w)
 
                     with st.spinner("Calculando cambio de base y bases duales…"):
-                        # Recuperar primero la matriz en bases canónicas si la T.L. se definió en bases no canónicas
                         B_dom_orig = tl_b.get("base_dominio", sp.eye(dim_v))
                         B_cod_orig = tl_b.get("base_codominio", sp.eye(dim_w))
                         A_can_base = calcular_con_limite(lambda: sp.simplify(B_cod_orig * A_asoc * B_dom_orig.inv()), timeout=6)
 
-                        # Matriz en las nuevas bases: [T]_{beta'}^{gamma'} = Q^{-1} * A_can * P
                         Q_inv = calcular_con_limite(Q_cod.inv, timeout=6)
                         P_inv = calcular_con_limite(P_dom.inv, timeout=6)
                         M_nueva = calcular_con_limite(lambda: sp.simplify(Q_inv * A_can_base * P_dom), timeout=6)
 
-                        # CORRECCIÓN CRÍTICA: La base dual ( matriz de transición dual ) es la TRANSPUESTA de la inversa: (P^{-1})^T y (Q^{-1})^T
                         P_dual = sp.simplify(P_inv.T)
                         Q_dual = sp.simplify(Q_inv.T)
                         M_transpuesta_dual = sp.simplify(M_nueva.T)
 
-                        t_cb, t_du = st.tabs(["📐 1. Cambio de Base Directo", "🪞 2. Espacio Dual (V* y W*) y Operador Transpuesto T*"])
+                        t_cb, t_du = st.tabs(["📐 1. Cambio de Base", "🪞 2. Espacio Dual (T*)"])
 
                         with t_cb:
                             st.latex(r"[T]_{\beta'}^{\gamma'} = Q^{-1} \cdot [T] \cdot P")
@@ -244,8 +248,8 @@ with tab_bases:
 
                         with t_du:
                             st.info(
-                                "💡 **Propiedad Dual:** Si las columnas de $Q$ forman una base de $W$, los vectores de su **base dual** $\\gamma^*$ son las columnas de $(Q^{-1})^T$. "
-                                "Además, la matriz de la transformación transpuesta $T^*: W^* \\to V^*$ es $[T^*]_{\\gamma^*}^{\\beta^*} = ([T]_{\\beta'}^{\\gamma'})^T$."
+                                "💡 **Propiedad Dual:** Si las columnas de Q forman una base de W, los vectores de su **base dual** γ* son las columnas de (Q⁻¹)ᵀ. "
+                                "Además, la matriz de la transformación transpuesta T*: W* → V* es ([T]_β′^γ′)ᵀ."
                             )
                             d1, d2, d3 = st.columns(3)
                             with d1:
@@ -266,7 +270,7 @@ with tab_bases:
 
 with tab_geom:
     if not st.session_state.mis_transformaciones:
-        st.info("👈 Defina primero una Transformación Lineal en la pestaña '1. Definir Transformación'.")
+        st.info("👈 Defina primero una Transformación Lineal en la pestaña '1. Definir T.L.'.")
     else:
         with st.container(border=True):
             header_tarjeta("Acción Geométrica en ℝ² y Teorema de Cayley-Hamilton")
@@ -278,7 +282,7 @@ with tab_geom:
                 st.warning("Esta sección requiere un endomorfismo (operador lineal T: V → V donde dim(V) = dim(W)).")
             else:
                 n_endo = tl_g["dim_V"]
-                t_ch, t_v2d = st.tabs(["📜 Teorema de Cayley-Hamilton", "🎨 Visualizador Geométrico 2D (ℝ² → ℝ²)"])
+                t_ch, t_v2d = st.tabs(["📜 1. Cayley-Hamilton", "🎨 2. Visualizador 2D"])
 
                 with t_ch:
                     if st.button("🧮 Verificar Teorema de Cayley-Hamilton", use_container_width=True):
@@ -286,7 +290,7 @@ with tab_geom:
                             with st.spinner("Calculando polinomio característico y evaluando p(T)…"):
                                 lam = sp.Symbol("lambda")
                                 char_p = calcular_con_limite(A_g.charpoly, args=(lam,), timeout=6)
-                                st.markdown("**Polinomio Característico $p(\\lambda) = \\det(A - \\lambda I)$:**")
+                                st.markdown("**Polinomio Característico p(λ) = det(A − λI):**")
                                 st.latex("p(\\lambda) = " + sp.latex(char_p.as_expr()))
 
                                 def _eval_ch():
@@ -303,10 +307,10 @@ with tab_geom:
                                     return sp.simplify(acc)
 
                                 acc_mat = calcular_con_limite(_eval_ch, timeout=8)
-                                st.markdown("**Evaluación matricial $p(A)$:**")
+                                st.markdown("**Evaluación matricial p(A):**")
                                 imprimir_matriz_simbolica(acc_mat)
                                 if acc_mat == sp.zeros(n_endo, n_endo):
-                                    st.success("✅ Se verifica el **Teorema de Cayley-Hamilton**: todo operador lineal anula su propio polinomio característico ($p(T) = 0$).")
+                                    st.success("✅ Se verifica el **Teorema de Cayley-Hamilton**: todo operador lineal anula su propio polinomio característico (p(T) = 0).")
                                 else:
                                     st.info("ℹ️ El residuo simbólico requiere simplificación adicional o presenta redondeo numérico.")
                         except Exception as e:
@@ -315,7 +319,7 @@ with tab_geom:
                 with t_v2d:
                     es_r2 = n_endo == 2 and r"\mathbb{R}^{2}" in tl_g.get("espacio_V", r"\mathbb{R}^{2}") and r"\mathbb{R}^{2}" in tl_g.get("espacio_W", r"\mathbb{R}^{2}")
                     if not es_r2:
-                        st.info("El visualizador geométrico del cuadrado unitario está disponible exclusivamente para operadores $T: \\mathbb{R}^2 \\to \\mathbb{R}^2$.")
+                        st.info("El visualizador geométrico del cuadrado unitario está disponible exclusivamente para operadores T: ℝ² → ℝ².")
                     else:
                         B_d2 = tl_g.get("base_dominio", sp.eye(2))
                         B_c2 = tl_g.get("base_codominio", sp.eye(2))
@@ -325,15 +329,16 @@ with tab_geom:
                             st.warning("La matriz contiene variables simbólicas o complejos; asígnele valores numéricos reales para graficar su efecto 2D.")
                         else:
                             det_2d = float(np.linalg.det(A_num_2d))
-                            c_g_izq, c_g_der = st.columns([1, 1.35])
+                            c_g_izq, c_g_der = st.columns([1, 1.35], gap="large")
                             with c_g_izq:
-                                st.metric("Factor de Escala de Área |det(T)|", f"{abs(det_2d):.4f}")
                                 orient_txt = (
-                                    "Conserva la orientación (det > 0)" if det_2d > 1e-9
-                                    else "Invierte la orientación / refleja (det < 0)" if det_2d < -1e-9
-                                    else "Colapsa el plano a una recta o punto (det = 0)"
+                                    "Conserva orientación (det > 0)" if det_2d > 1e-9
+                                    else "Invierte orientación / refleja (det < 0)" if det_2d < -1e-9
+                                    else "Colapsa el plano (det = 0)"
                                 )
-                                st.info("**Efecto geométrico:** " + orient_txt)
+                                mostrar_kpis([
+                                    {"label": "Factor de Área |det(T)|", "value": f"{abs(det_2d):.4f}", "sub": orient_txt},
+                                ], max_por_fila=1)
                                 imprimir_matriz_simbolica(A_g)
                             with c_g_der:
                                 fig_2d = _fig_transformacion_2d(A_num_2d)
