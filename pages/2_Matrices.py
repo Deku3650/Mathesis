@@ -5,7 +5,13 @@ import sympy as sp
 
 st.set_page_config(page_title="Álgebra Lineal: Matrices - MATHESIS", page_icon="🧮", layout="wide")
 
-from estilos import cargar_estilos_globales, encabezado_pagina, header_tarjeta, subheader_tarjeta  # noqa: E402
+from estilos import (  # noqa: E402
+    cargar_estilos_globales,
+    encabezado_pagina,
+    header_tarjeta,
+    mostrar_kpis,
+    subheader_tarjeta,
+)
 from utils import (  # noqa: E402
     calcular_con_limite,
     evaluar_numerico,
@@ -49,18 +55,18 @@ gestionar_inventario_sidebar(
     clave_estado="mis_matrices",
     titulo="📦 Inventario de Matrices",
     etiqueta_item="Matriz:",
-    claves_temporales=("temp_matriz", "temp_prop_matriz", "temp_avanzada", "temp_espectral"),
+    claves_temporales=("temp_matriz", "temp_prop_matriz", "temp_avanzada", "temp_espectral", "temp_pinv_svd"),
 )
 
 # ==============================================================================
-# PESTAÑAS PRINCIPALES
+# PESTAÑAS PRINCIPALES (TÍTULOS CONCISOS SIN DESBORDAMIENTO)
 # ==============================================================================
 tab_gestion, tab_basicas, tab_propiedades, tab_descomp, tab_espectral, tab_avanzadas = st.tabs([
-    "📥 1. Gestión y Creación",
-    "➕ 2. Operaciones Básicas",
-    "🔎 3. Propiedades y Subespacios",
-    "🧩 4. LU, SVD y Formas Cuadráticas",
-    "🌈 5. Análisis Espectral",
+    "📥 1. Gestión",
+    "➕ 2. Operaciones",
+    "🔎 3. Propiedades",
+    "🧩 4. LU, SVD y Cuadráticas",
+    "🌈 5. Espectral",
     "📐 6. Hessiana y Jacobiana",
 ])
 
@@ -211,7 +217,7 @@ with tab_gestion:
 # --------------------------------------------------------------------------
 with tab_basicas:
     if not st.session_state.mis_matrices:
-        st.info("👈 Comience creando o importando una matriz en la pestaña 'Gestión y Creación'.")
+        st.info("👈 Comience creando o importando una matriz en la pestaña '1. Gestión'.")
     else:
         with st.container(border=True):
             header_tarjeta("➕ Operaciones Algebraicas Matriciales")
@@ -298,7 +304,7 @@ with tab_basicas:
 # --------------------------------------------------------------------------
 with tab_propiedades:
     if not st.session_state.mis_matrices:
-        st.info("👈 Comience creando o importando una matriz en la pestaña 'Gestión y Creación'.")
+        st.info("👈 Comience creando o importando una matriz en la pestaña '1. Gestión'.")
     else:
         with st.container(border=True):
             header_tarjeta("🔎 Propiedades Estructurales, RREF y Subespacios Fundamentales")
@@ -306,18 +312,15 @@ with tab_propiedades:
             M_prop = st.session_state.mis_matrices[mat_sel_nombre]
 
             t_diag, t_inv, t_sub = st.tabs([
-                "📋 1. Diagnóstico, Determinante y Traza",
-                "🔄 2. Inversa, Adjunta y Transpuestas",
-                "🏛️ 3. RREF y Los 4 Subespacios Fundamentales",
+                "📋 1. Diagnóstico",
+                "🔄 2. Inversa y Transpuestas",
+                "🏛️ 3. RREF y Subespacios",
             ])
 
             with t_diag:
                 if st.button("🚀 Ejecutar Diagnóstico Estructural", key="btn_diag_est", use_container_width=True):
                     try:
                         with st.spinner("Analizando estructura matricial…"):
-                            c1, c2, c3 = st.columns(3)
-                            c1.metric("Dimensiones", f"{M_prop.rows} × {M_prop.cols}")
-                            c2.metric("¿Es Cuadrada?", "Sí" if M_prop.is_square else "No")
                             if M_prop.is_square:
                                 det_v = calcular_con_limite(M_prop.det, timeout=6)
                                 traza_v = M_prop.trace()
@@ -328,22 +331,35 @@ with tab_propiedades:
                                 es_antisim = sp.simplify(M_prop + adj_op) == sp.zeros(M_prop.rows, M_prop.cols)
                                 es_ort = es_inv and (sp.simplify(adj_op * M_prop - sp.eye(M_prop.rows)) == sp.zeros(M_prop.rows, M_prop.cols))
                                 es_idem = sp.simplify(M_prop * M_prop - M_prop) == sp.zeros(M_prop.rows, M_prop.cols)
-                                c3.metric("¿Es Invertible?", "Sí (No singular)" if es_inv else "No (Singular)")
+
+                                mostrar_kpis([
+                                    {"label": "Dimensiones", "value": f"{M_prop.rows} × {M_prop.cols}", "sub": "Matriz cuadrada"},
+                                    {"label": "¿Es Cuadrada?", "value": "Sí", "sub": f"Orden n = {M_prop.rows}"},
+                                    {
+                                        "label": "¿Es Invertible?",
+                                        "value": "Sí" if es_inv else "No",
+                                        "sub": "No singular (det ≠ 0)" if es_inv else "Singular (det = 0)",
+                                    },
+                                ], max_por_fila=3)
 
                                 nom_ltx = latex_identificador(mat_sel_nombre)
                                 st.latex(r"\det(" + nom_ltx + ") = " + sp.latex(det_v) + r", \qquad \operatorname{tr}(" + nom_ltx + ") = " + sp.latex(traza_v))
-                                et_sim = "Hermitiana ($A^* = A$)" if es_compleja else "Simétrica ($A^T = A$)"
-                                et_anti = "Antihermitiana ($A^* = -A$)" if es_compleja else "Antisimétrica ($A^T = -A$)"
-                                et_ort = "Unitaria ($A^* A = I$)" if es_compleja else "Ortogonal ($A^T A = I$)"
+                                et_sim = "Hermitiana (A* = A)" if es_compleja else "Simétrica (Aᵀ = A)"
+                                et_anti = "Antihermitiana (A* = −A)" if es_compleja else "Antisimétrica (Aᵀ = −A)"
+                                et_ort = "Unitaria (A*·A = I)" if es_compleja else "Ortogonal (Aᵀ·A = I)"
                                 st.markdown(
-                                    f"| Propiedad | Veredicto |\n|---|---|\n"
-                                    f"| **{et_sim}** | {'✅ Sí' if es_sim else '❌ No'} |\n"
-                                    f"| **{et_anti}** | {'✅ Sí' if es_antisim else '❌ No'} |\n"
-                                    f"| **{et_ort}** | {'✅ Sí' if es_ort else '❌ No'} |\n"
-                                    f"| **Idempotente ($A^2 = A$)** | {'✅ Sí' if es_idem else '❌ No'} |"
+                                    "| Propiedad | Veredicto |\n|---|---|\n"
+                                    "| **" + et_sim + "** | " + ("✅ Sí" if es_sim else "❌ No") + " |\n"
+                                    "| **" + et_anti + "** | " + ("✅ Sí" if es_antisim else "❌ No") + " |\n"
+                                    "| **" + et_ort + "** | " + ("✅ Sí" if es_ort else "❌ No") + " |\n"
+                                    "| **Idempotente (A² = A)** | " + ("✅ Sí" if es_idem else "❌ No") + " |"
                                 )
                             else:
-                                c3.metric("Invertible", "No (No es cuadrada)")
+                                mostrar_kpis([
+                                    {"label": "Dimensiones", "value": f"{M_prop.rows} × {M_prop.cols}", "sub": "Matriz rectangular"},
+                                    {"label": "¿Es Cuadrada?", "value": "No", "sub": "Filas ≠ Columnas"},
+                                    {"label": "¿Es Invertible?", "value": "No", "sub": "Solo matrices cuadradas"},
+                                ], max_por_fila=3)
                     except TimeoutError as e:
                         st.error(str(e))
                     except Exception as e:
@@ -392,37 +408,39 @@ with tab_propiedades:
                             rango_m = len(pivotes)
                             nulidad_m = len(base_ker)
 
-                            st.success(
-                                f"**Teorema del Rango-Nulidad:** Rango $\\operatorname{{rg}}(A) = {rango_m}$ + "
-                                f"Nulidad $\\nu(A) = {nulidad_m}$ = {M_prop.cols} columnas."
-                            )
+                            mostrar_kpis([
+                                {"label": "Rango rg(A)", "value": str(rango_m), "sub": "dim Col(A) = dim Fil(A)"},
+                                {"label": "Nulidad ν(A)", "value": str(nulidad_m), "sub": "dim ker(A)"},
+                                {"label": "Teorema Rango–Nulidad", "value": f"{rango_m} + {nulidad_m} = {M_prop.cols}", "sub": "Número de columnas n"},
+                            ], max_por_fila=3)
+
                             st.markdown("**Forma Escalonada Reducida por Renglones (RREF):** (Columnas pivote: `" + str(pivotes) + "`)")
                             imprimir_matriz_simbolica(rref_sp)
                             st.session_state.temp_prop_matriz = rref_sp
 
-                            s1, s2 = st.columns(2)
+                            s1, s2 = st.columns(2, gap="large")
                             with s1:
-                                st.markdown("**1. Base del Espacio Columna $\\operatorname{Col}(A) \\subseteq \\mathbb{R}^{" + str(M_prop.rows) + "}$:**")
+                                st.markdown("**1. Base del Espacio Columna Col(A) ⊆ ℝ^" + str(M_prop.rows) + ":**")
                                 cols_b = [M_prop.col(j) for j in pivotes]
                                 if cols_b:
                                     imprimir_matriz_simbolica(sp.Matrix.hstack(*cols_b))
                                 else:
                                     st.caption("Subespacio trivial {0}")
 
-                                st.markdown("**2. Base del Núcleo $\\ker(A) \\subseteq \\mathbb{R}^{" + str(M_prop.cols) + "}$:**")
+                                st.markdown("**2. Base del Núcleo ker(A) ⊆ ℝ^" + str(M_prop.cols) + ":**")
                                 if base_ker:
                                     imprimir_matriz_simbolica(sp.Matrix.hstack(*base_ker))
                                 else:
                                     st.caption("Subespacio trivial {0} (Columnas L.I.)")
                             with s2:
-                                st.markdown("**3. Base del Espacio Renglón $\\operatorname{Fil}(A) \\subseteq \\mathbb{R}^{" + str(M_prop.cols) + "}$:**")
+                                st.markdown("**3. Base del Espacio Renglón Fil(A) ⊆ ℝ^" + str(M_prop.cols) + ":**")
                                 filas_b = [rref_sp.row(i).T for i in range(rref_sp.rows) if rref_sp.row(i) != sp.zeros(1, rref_sp.cols)]
                                 if filas_b:
                                     imprimir_matriz_simbolica(sp.Matrix.hstack(*filas_b))
                                 else:
                                     st.caption("Subespacio trivial {0}")
 
-                                st.markdown("**4. Base del Núcleo Izquierdo $\\ker(A^T) \\subseteq \\mathbb{R}^{" + str(M_prop.rows) + "}$:**")
+                                st.markdown("**4. Base del Núcleo Izquierdo ker(Aᵀ) ⊆ ℝ^" + str(M_prop.rows) + ":**")
                                 if base_ker_izq:
                                     imprimir_matriz_simbolica(sp.Matrix.hstack(*base_ker_izq))
                                 else:
@@ -452,7 +470,7 @@ with tab_propiedades:
 # --------------------------------------------------------------------------
 with tab_descomp:
     if not st.session_state.mis_matrices:
-        st.info("👈 Comience creando o importando una matriz en la pestaña 'Gestión y Creación'.")
+        st.info("👈 Comience creando o importando una matriz en la pestaña '1. Gestión'.")
     else:
         with st.container(border=True):
             header_tarjeta("🧩 Factorizaciones Matriciales y Formas Cuadráticas")
@@ -460,37 +478,37 @@ with tab_descomp:
             M_d = st.session_state.mis_matrices[mat_d_nom]
 
             t_lu, t_svd, t_cuad = st.tabs([
-                "📐 1. Factorización PA = LU",
-                "🔬 2. Valores Singulares (SVD) y Pseudoinversa A⁺",
-                "⛰️ 3. Formas Cuadráticas (Criterio de Sylvester)",
+                "📐 1. Factorización LU",
+                "🔬 2. SVD y Pseudoinversa A⁺",
+                "⛰️ 3. Formas Cuadráticas",
             ])
 
             with t_lu:
-                st.caption("Descompone la matriz en una triangular inferior $L$ (con 1 en la diagonal) y una triangular superior $U$.")
+                st.caption("Descompone la matriz en una triangular inferior L (con 1 en la diagonal) y una triangular superior U.")
                 if st.button("🧮 Calcular Factorización LU", key="btn_lu_calc", use_container_width=True):
                     try:
                         with st.spinner("Calculando factorización LU…"):
                             L_m, U_m, perm = calcular_con_limite(M_d.LUdecomposition, timeout=6)
-                            c_l, c_u = st.columns(2)
+                            c_l, c_u = st.columns(2, gap="large")
                             with c_l:
-                                st.markdown("**Matriz Triangular Inferior ($L$):**")
+                                st.markdown("**Matriz Triangular Inferior (L):**")
                                 imprimir_matriz_simbolica(L_m)
                             with c_u:
-                                st.markdown("**Matriz Triangular Superior ($U$):**")
+                                st.markdown("**Matriz Triangular Superior (U):**")
                                 imprimir_matriz_simbolica(U_m)
                             if perm:
                                 P_mat = sp.eye(M_d.rows)
                                 for i_sw, j_sw in perm:
                                     P_mat.row_swap(i_sw, j_sw)
-                                st.info("Se aplicaron permutaciones de renglón ($P \\cdot A = L \\cdot U$). Matriz de permutación $P$:")
+                                st.info("Se aplicaron permutaciones de renglón (P · A = L · U). Matriz de permutación P:")
                                 imprimir_matriz_simbolica(P_mat)
                             else:
-                                st.success("Factorización directa sin permutación de filas ($A = L \\cdot U$, con $P = I$).")
+                                st.success("Factorización directa sin permutación de filas (A = L · U, con P = I).")
                     except Exception as e:
                         st.error("No fue posible realizar la factorización LU: " + str(e))
 
             with t_svd:
-                st.caption("Calcula la Descomposición en Valores Singulares $A = U \\Sigma V^T$, el número de condición $\\kappa(A)$ y la Pseudoinversa de Moore-Penrose $A^+$.")
+                st.caption("Calcula la Descomposición en Valores Singulares A = U·Σ·Vᵀ, el número de condición κ(A) y la Pseudoinversa de Moore-Penrose A⁺.")
                 if st.button("🔬 Calcular SVD y Pseudoinversa A⁺", key="btn_svd_calc", use_container_width=True):
                     M_num = evaluar_numerico(M_d)
                     if M_num is None:
@@ -503,25 +521,30 @@ with tab_descomp:
                         norma_2 = float(S_np[0]) if len(S_np) > 0 else 0.0
                         norma_frob = float(np.linalg.norm(M_num, "fro"))
 
-                        m1, m2, m3 = st.columns(3)
-                        m1.metric("Norma Espectral ‖A‖₂ = σ_máx", f"{norma_2:.4f}")
-                        m2.metric("Norma de Frobenius ‖A‖_F", f"{norma_frob:.4f}")
-                        m3.metric("Número de Condición κ₂(A)", f"{cond_num:.4f}" if np.isfinite(cond_num) else "∞ (Rango deficiente)")
+                        mostrar_kpis([
+                            {"label": "Norma Espectral ‖A‖₂", "value": f"{norma_2:.4f}", "sub": "Valor singular máximo σ_máx"},
+                            {"label": "Norma de Frobenius ‖A‖_F", "value": f"{norma_frob:.4f}", "sub": "√(∑ σᵢ²)"},
+                            {
+                                "label": "Número de Condición κ₂(A)",
+                                "value": f"{cond_num:.4f}" if np.isfinite(cond_num) else "∞",
+                                "sub": "Bien condicionada" if (np.isfinite(cond_num) and cond_num < 100) else ("Rango deficiente" if not np.isfinite(cond_num) else "Mal condicionada"),
+                            },
+                        ], max_por_fila=3)
 
-                        st.markdown("**Valores Singulares ($\\sigma_i$):** `" + ", ".join(f"{v:.4f}" for v in S_np) + "`")
+                        st.markdown("**Valores Singulares (σᵢ):** `" + ", ".join(f"{v:.4f}" for v in S_np) + "`")
                         c_u, c_s, c_v = st.columns(3)
                         with c_u:
-                            st.markdown("**Matriz Ortogonal $U$:**")
+                            st.markdown("**Matriz Ortogonal U:**")
                             imprimir_matriz_simbolica(sp.Matrix(np.round(U_np, 4)))
                         with c_s:
-                            st.markdown("**Matriz Diagonal $\\Sigma$:**")
+                            st.markdown("**Matriz Diagonal Σ:**")
                             imprimir_matriz_simbolica(sp.Matrix(np.round(np.diag(S_np), 4)))
                         with c_v:
-                            st.markdown("**Matriz Ortogonal $V^T$:**")
+                            st.markdown("**Matriz Ortogonal Vᵀ:**")
                             imprimir_matriz_simbolica(sp.Matrix(np.round(Vt_np, 4)))
 
                         st.divider()
-                        st.markdown("**Pseudoinversa de Moore-Penrose ($A^+$):**")
+                        st.markdown("**Pseudoinversa de Moore-Penrose (A⁺):**")
                         mat_pinv = sp.Matrix(np.round(pinv_np, 4))
                         imprimir_matriz_simbolica(mat_pinv)
                         st.session_state.temp_pinv_svd = mat_pinv
@@ -537,7 +560,7 @@ with tab_descomp:
                             st.rerun()
 
             with t_cuad:
-                st.caption("Analiza la forma cuadrática $Q(\\mathbf{x}) = \\mathbf{x}^T A \\mathbf{x}$ usando la parte simétrica $A_s = \\frac{1}{2}(A + A^T)$ y los menores principales líderes.")
+                st.caption("Analiza la forma cuadrática Q(x) = xᵀ A x usando la parte simétrica A_s = (A + Aᵀ)/2 y los menores principales líderes (Criterio de Sylvester).")
                 if not M_d.is_square:
                     st.warning("Seleccione una matriz cuadrada para analizar su forma cuadrática asociada.")
                 elif st.button("⛰️ Evaluar Forma Cuadrática y Criterio de Sylvester", key="btn_sylv_calc", use_container_width=True):
@@ -550,7 +573,7 @@ with tab_descomp:
                         vec_x = sp.Matrix(vars_q)
                         pol_q = sp.expand((vec_x.T * A_sim * vec_x)[0])
 
-                        st.markdown("**Polinomio Cuadrático $Q(\\mathbf{x}) = \\mathbf{x}^T A \\mathbf{x}$:**")
+                        st.markdown("**Polinomio Cuadrático Q(x) = xᵀ A x:**")
                         st.latex("Q(" + ", ".join(sp.latex(v) for v in vars_q) + ") = " + sp.latex(pol_q))
 
                         menores = []
@@ -559,7 +582,7 @@ with tab_descomp:
                             det_k = calcular_con_limite(sub_k.det, timeout=5)
                             menores.append((k, sp.simplify(det_k)))
 
-                        st.markdown("**Menores Principales Líderes ($\\Delta_k = \\det(A_{1:k, 1:k})$):**")
+                        st.markdown("**Menores Principales Líderes (Δₖ = det A₁:ₖ,₁:ₖ):**")
                         for k_idx, d_val in menores:
                             st.latex(r"\Delta_{" + str(k_idx) + "} = " + sp.latex(d_val))
 
@@ -591,7 +614,7 @@ with tab_descomp:
 # --------------------------------------------------------------------------
 with tab_espectral:
     if not st.session_state.mis_matrices:
-        st.info("👈 Comience creando o importando una matriz en la pestaña 'Gestión y Creación'.")
+        st.info("👈 Comience creando o importando una matriz en la pestaña '1. Gestión'.")
     else:
         with st.container(border=True):
             header_tarjeta("🌈 Valores y Vectores Propios (Eigen-Análisis)")
@@ -719,8 +742,7 @@ with tab_espectral:
                 contador_vec = 1
                 for val_ltx, m_a, m_g, vects_l in esp["espectro"]:
                     st.latex(r"\lambda = " + val_ltx)
-                    if not esp["numerico"]:
-                        st.caption(f"Multiplicidad Algebraica (mₐ): {m_a} | Multiplicidad Geométrica (m_g): {m_g}")
+                    st.caption(f"Multiplicidad Algebraica (mₐ): {m_a} | Multiplicidad Geométrica (m_g): {m_g}")
                     for vec_item in vects_l:
                         st.latex("v_{" + str(contador_vec) + "} = " + sp.latex(vec_item))
                         contador_vec += 1
@@ -776,24 +798,29 @@ with tab_espectral:
                     st.error("La matriz **NO** es diagonalizable (alguna multiplicidad geométrica es menor que su multiplicidad algebraica).")
 
 # --------------------------------------------------------------------------
-# PESTAÑA 6: Hessiana y Jacobiana
+# PESTAÑA 6: Hessiana y Jacobiana (SUB-PESTAÑAS A ANCHO COMPLETO PARA TECLADO)
 # --------------------------------------------------------------------------
 with tab_avanzadas:
-    col_av1, col_av2 = st.columns(2, gap="large")
+    sub_hess, sub_jac = st.tabs([
+        "📐 1. Matriz Hessiana",
+        "🔄 2. Matriz Jacobiana",
+    ])
 
-    with col_av1:
+    with sub_hess:
         with st.container(border=True):
-            header_tarjeta("📐 1. Matriz Hessiana (Función Escalar)")
+            header_tarjeta("📐 Matriz Hessiana (Función Escalar f)")
             usar_kb_hess = False
             if _TIENE_TECLADO:
                 usar_kb_hess = st.toggle("⌨️ Usar Teclado Matemático", value=True, key="hess_kb_toggle")
 
             if usar_kb_hess:
+                st.caption("Escribe la función escalar f(x, y, …) y pulsa **↵**:")
                 lat_hess = teclado_matematico(
                     "hess_func_kb",
+                    layout="edo",
                     valor_inicial=r"2x^{2}+12xy+y^{3}",
                     placeholder="Escribe f(x, y) y pulsa ↵",
-                    acoplado=True,
+                    acoplado=False,
                 )
                 if st.button("🧮 Calcular Hessiana", key="btn_hessian_kb", use_container_width=True):
                     if not lat_hess:
@@ -829,11 +856,11 @@ with tab_avanzadas:
                             except Exception as e:
                                 st.error("Error al calcular la Hessiana: " + str(e))
 
-    with col_av2:
+    with sub_jac:
         with st.container(border=True):
-            header_tarjeta("🔄 2. Matriz Jacobiana (Campo Vectorial)")
+            header_tarjeta("🔄 Matriz Jacobiana (Campo Vectorial)")
             if not st.session_state.mis_matrices:
-                st.info("Guarde primero una matriz columna o fila (vector simbólico) en 'Gestión y Creación' para calcular su Jacobiana.")
+                st.info("Guarde primero una matriz columna o fila (vector simbólico) en '1. Gestión' para calcular su Jacobiana.")
             else:
                 mat_jac_nombre = st.selectbox("Seleccione Vector simbólico base:", list(st.session_state.mis_matrices.keys()), key="jac_mat")
                 if st.button("🧮 Calcular Jacobiana", key="btn_jacobian", use_container_width=True):
